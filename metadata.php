@@ -10,7 +10,7 @@ $aModule = array(
         'en' => 'Module for Mondu payment.',
     ),
     'thumbnail'    => 'images/logo.png',
-    'version'      => '1.0.6',
+    'version'      => '1.0.7',
     'author'       => 'Mondu GmbH',
     'url'          => 'https://www.mondu.ai',
     'email'        => 'contact@mondu.ai',
@@ -46,6 +46,9 @@ $aModule = array(
         array('group' => 'oemondu_banners', 'name' => 'oemonduApiKey', 'type' => 'str', 'value' => ''),
         array('group' => 'oemondu_banners', 'name' => 'oemonduSandboxMode', 'type' => 'bool', 'value' => 'false'),
         array('group' => 'oemondu_banners', 'name' => 'oemonduErrorLogging', 'type' => 'bool', 'value' => 'true'),
+        array('group' => 'oemondu_net_terms', 'name' => 'oemonduNetTermsInvoice', 'type' => 'str', 'value' => ''),
+        array('group' => 'oemondu_net_terms', 'name' => 'oemonduNetTermsDirectDebit', 'type' => 'str', 'value' => ''),
+        array('group' => 'oemondu_net_terms', 'name' => 'oemonduNetTermsPayNow', 'type' => 'str', 'value' => ''),
         array('name'  => 'oemonduWebhookSecret', 'type' => 'str', 'value' => ''),
         array('name'  => 'oemonduIsMerchantIdentified', 'type' => 'bool', 'value' => 'false')
     )

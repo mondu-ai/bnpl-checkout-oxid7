@@ -17,6 +17,8 @@ export const BUYER = {
 
 type OrderStepOptions = {
   extra?: Record<string, string>;
+  // article to order instead of PRODUCT_ID
+  productId?: string;
   // runs after the article is in the basket, before the checkout steps
   onBasket?: (page: Page) => Promise<void>;
   // runs on the payment step, after the payment method is selected
@@ -24,7 +26,7 @@ type OrderStepOptions = {
 };
 
 export async function goToOrderStep(page: Page, paymentId: string, options: OrderStepOptions = {}) {
-  await page.goto(`/index.php?cl=details&anid=${PRODUCT_ID}`);
+  await page.goto(`/index.php?cl=details&anid=${options.productId ?? PRODUCT_ID}`);
   await page.click('#toBasket');
   await page.waitForLoadState('networkidle');
 

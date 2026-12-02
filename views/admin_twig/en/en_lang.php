@@ -8,6 +8,14 @@ $aLang = array(
     'SHOP_MODULE_oemonduApiKey'          => 'API Key',
     'SHOP_MODULE_oemonduSandboxMode'     => 'Sandbox mode',
     'SHOP_MODULE_oemonduErrorLogging'    => 'Activate Mondu logging',
+    'SHOP_MODULE_GROUP_oemondu_net_terms' => 'Payment terms',
+    'SHOP_MODULE_oemonduNetTermsInvoice' => 'Payment terms Invoice (days)',
+    'SHOP_MODULE_oemonduNetTermsDirectDebit' => 'Payment terms SEPA direct debit (days)',
+    'SHOP_MODULE_oemonduNetTermsPayNow'  => 'Payment terms Instant Pay (days)',
+    'HELP_SHOP_MODULE_oemonduNetTermsInvoice' => 'Comma separated list of payment terms in days the buyer can choose in the checkout, e.g. 30,60. Empty: no payment term is sent and Mondu uses your default term. Only terms available in your Mondu account for the buyer\'s country are shown.',
+    'HELP_SHOP_MODULE_oemonduNetTermsDirectDebit' => 'Comma separated list of payment terms in days the buyer can choose in the checkout, e.g. 30,60. Empty: no payment term is sent and Mondu uses your default term. Only terms available in your Mondu account for the buyer\'s country are shown.',
+    'HELP_SHOP_MODULE_oemonduNetTermsPayNow' => 'Comma separated list of payment terms in days the buyer can choose in the checkout, e.g. 30,60. Empty: no payment term is sent and Mondu uses your default term. Only terms available in your Mondu account for the buyer\'s country are shown.',
+
 
     'INVALID_API_KEY'                    => 'Invalid Mondu API Key..',
     'MONDU_WILL_CREATE_INVOICE'          => 'Shipping this order will create an invoice in the Mondu portal. Do you want to proceed?',
@@ -22,5 +30,6 @@ $aLang = array(
     'MONDU_WEBHOOKS_ALREADY_REGISTERED'  => 'Mondu webhooks are already registered for this shop.',
     'MONDU_SENDING_PENDING_ORDER_ERROR'  => 'Can\'t ship order: Mondu order state must be confirmed or partially_shipped.',
 
-    'ORDER_OVERVIEW_AUTHORIZED_NET_TERM' => 'Authorized Net term'
+    'ORDER_OVERVIEW_AUTHORIZED_NET_TERM' => 'Payment term (Mondu)',
+    'MONDU_NET_TERM_DAYS'                => '%s days'
 );

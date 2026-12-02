@@ -23,6 +23,21 @@ Playwright end-to-end check of the Mondu checkout in the OXID storefront.
 6. OXID does not place the order after the hosted checkout (the payment method was switched off meanwhile):
    the Mondu order is canceled.
 
+`tests/checkout-update.spec.ts` (1.0.7):
+
+1. The payment page shows the new method names and logos and no data privacy notice.
+2. The buyer picks a net term, Mondu authorizes it, the admin order overview shows it.
+3. The buyer does not come back from the hosted checkout: the signed `order/authorized` webhook places the order
+   and confirms it in Mondu; a second webhook does not place a second order.
+4. A webhook topic without a sub-topic is answered with 200.
+5. A quantity change of a variant article in the admin adjusts the Mondu order.
+6. A canceled order can be deleted.
+7. Instant Pay and Installments via bank transfer create a Mondu order.
+
+It needs the invoice net terms `30,60` in the module settings, `E2E_ADMIN_PASSWORD` and the webhook secret
+(`E2E_WEBHOOK_SECRET`, or read from the module configuration in the container `E2E_SHOP_CONTAINER`, default
+`shop-oxid7`).
+
 ## Preconditions on the target shop
 
 - OXID 7 (Apex theme) with demo data and the Mondu module active, sandbox mode on, a valid sandbox API key.

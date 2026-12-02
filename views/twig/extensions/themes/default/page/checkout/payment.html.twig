@@ -11,13 +11,36 @@
                            value="{{ sPaymentID }}"
                            {% if oView.getCheckedPaymentId() == paymentmethod.oxpayments__oxid.value %}checked{% endif %}>
                     <label for="payment_{{ sPaymentID }}">
+                        <img class="monduPaymentLogo"
+                             src="{{ oViewConf.getMonduLogo(sPaymentID) }}"
+                             alt="Mondu"
+                             style="height: 28px; width: auto; vertical-align: middle; margin: 0 8px 0 4px">
                         <b>{{ paymentmethod.oxpayments__oxdesc.value }}</b>
                     </label>
                 </dt>
                 <dd class="{% if oView.getCheckedPaymentId() == paymentmethod.oxpayments__oxid.value %}activePayment{% endif %}">
-                    <div class="monduPaymentLogo" style="margin: 12px 0">
-                        <img src="{{ oViewConf.getMonduLogo() }}" onError="handleLogoError(this)">
-                    </div>
+                    {% set monduNetTerms = oViewConf.getMonduNetTerms(sPaymentID) %}
+                    {% if monduNetTerms|length > 0 %}
+                        {% set monduNetTermField = oViewConf.getMonduNetTermField(sPaymentID) %}
+                        {% set monduSelectedNetTerm = oViewConf.getMonduSelectedNetTerm(sPaymentID) %}
+                        <div class="form-group monduNetTerm" style="margin: 8px 0">
+                            {% if monduNetTerms|length > 1 %}
+                                <label class="control-label" for="{{ monduNetTermField }}">{{ translate({ ident: "MONDU_NET_TERM" }) }}</label>
+                                <select id="{{ monduNetTermField }}" name="dynvalue[{{ monduNetTermField }}]" class="form-control form-select" style="max-width: 240px">
+                                    {% for netTerm in monduNetTerms %}
+                                        <option value="{{ netTerm }}" {% if netTerm == monduSelectedNetTerm %}selected{% endif %}>
+                                            {{ translate({ ident: "MONDU_NET_TERM_DAYS" })|format(netTerm) }}
+                                        </option>
+                                    {% endfor %}
+                                </select>
+                            {% else %}
+                                <span class="monduNetTermSingle">
+                                    {{ translate({ ident: "MONDU_NET_TERM" }) }}: {{ translate({ ident: "MONDU_NET_TERM_DAYS" })|format(monduNetTerms|first) }}
+                                </span>
+                                <input type="hidden" name="dynvalue[{{ monduNetTermField }}]" value="{{ monduNetTerms|first }}">
+                            {% endif %}
+                        </div>
+                    {% endif %}
 
                     {% if paymentmethod.getPrice() and paymentmethod.oxpayments__oxaddsum.rawValue != 0 %}
                         {% set oPaymentPrice = paymentmethod.getPrice() %}

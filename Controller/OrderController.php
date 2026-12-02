@@ -13,7 +13,8 @@ use OxidEsales\Eshop\Core\Registry;
 use OxidEsales\Eshop\Core\Request;
 use OxidEsales\Eshop\Core\UtilsView;
 use OxidEsales\MonduPayment\Core\Http\MonduClient;
-use OxidEsales\MonduPayment\Core\Mappers\MonduAdjustmentMapper;
+use OxidEsales\MonduPayment\Core\MonduOrderPlacement;
+use OxidEsales\MonduPayment\Core\PendingCheckout;
 use OxidEsales\MonduPayment\Core\Mappers\MonduOrderMapper;
 use OxidEsales\MonduPayment\Core\Utils\MonduHelper;
 use Psr\Log\LoggerInterface;
@@ -54,25 +55,21 @@ class OrderController extends OrderController_parent
     public function execute()
     {
         if($this->isMonduPayment()) {
-            $orderUuid = Registry::getRequest()->getRequestEscapedParameter('order_uuid');
+            $orderUuid = (string) Registry::getRequest()->getRequestEscapedParameter('order_uuid');
 
             if (!$orderUuid) {
                 throw new \Exception('Mondu: Not found');
             }
 
-            $oBasket = $this->getBasket();
-            $oBasket->calculateBasket(true);
-
-            if ($this->hasMonduAmountChanged($oBasket, $orderUuid)) {
-                return $this->rejectChangedBasket($oBasket, $orderUuid);
-            }
+            // the order/authorized webhook may be placing this order at the same time
+            $locked = PendingCheckout::lock($orderUuid);
 
             try {
-                $iSuccess = $this->monduExecute($oBasket, $orderUuid);
-
-                return $this->getNextStep($iSuccess);
-            } catch (Exception $e) {
-                throw new \Exception('Mondu: Error during the order process');
+                return $this->executeMonduOrder($orderUuid);
+            } finally {
+                if ($locked) {
+                    PendingCheckout::unlock($orderUuid);
+                }
             }
         }
 
@@ -84,46 +81,45 @@ class OrderController extends OrderController_parent
         return parent::execute();
     }
 
+    protected function executeMonduOrder(string $orderUuid)
+    {
+        $oBasket = $this->getBasket();
+
+        if ($placedOrderId = PendingCheckout::getPlacedOrderId($orderUuid)) {
+            // the webhook placed the order already (see CheckoutRecovery), with the id of this session
+            $this->_logger->info("MonduOrderController [execute]: order for {$orderUuid} was placed already ({$placedOrderId})");
+            Registry::getSession()->setVariable('sess_challenge', $placedOrderId);
+            Registry::getSession()->deleteVariable(MonduCheckoutController::SESSION_ORDER_AMOUNT);
+
+            return 'thankyou';
+        }
+
+        $oBasket->calculateBasket(true);
+
+        if ($this->hasMonduAmountChanged($oBasket, $orderUuid)) {
+            return $this->rejectChangedBasket($oBasket, $orderUuid);
+        }
+
+        try {
+            $iSuccess = $this->monduExecute($oBasket, $orderUuid);
+
+            return $this->getNextStep($iSuccess);
+        } catch (Exception $e) {
+            throw new \Exception('Mondu: Error during the order process');
+        }
+    }
+
     /**
-     * Save order to database, delete order_id from session and redirect to thank you page
-     *
-     * @param Basket $oBasket
-     * @param        $orderUuid
-     * @return string
-     * @throws DatabaseConnectionException
-     * @throws DatabaseErrorException
+     * Places the OXID order and confirms it in Mondu.
      */
     protected function monduExecute(Basket $oBasket, $orderUuid)
     {
-        if (!Registry::getSession()->getVariable('sess_challenge')) {
-            Registry::getSession()->setVariable('sess_challenge', Registry::getUtilsObject()->generateUID());
-        }
+        return $this->getMonduOrderPlacement()->place($oBasket, $this->_oUser, (string) $orderUuid);
+    }
 
-        $iSuccess = 0;
-        $oOrder = oxNew(Order::class);
-
-        try {
-            $iSuccess = $oOrder->finalizeOrder($oBasket, $oBasket->getUser());
-        } catch (\Exception $e) {
-            Registry::get(UtilsView::class)->addErrorToDisplay($e);
-        }
-
-        if ($iSuccess === 1) {
-            // performing special actions after user finishes order (assignment to special user groups)
-            $this->_oUser->onOrderExecute($oBasket, $iSuccess);
-        }
-
-        if ($oBasket->getOrderId()) {
-            Registry::getSession()->deleteVariable(MonduCheckoutController::SESSION_ORDER_AMOUNT);
-            // the order is stored (also when only the order mail failed)
-            $this->syncMonduOrderAmount($oBasket->getOrderId(), $orderUuid);
-        } elseif ($iSuccess !== Order::ORDER_STATE_ORDEREXISTS) {
-            $this->cancelUnplacedMonduOrder($orderUuid, $iSuccess);
-        }
-
-        $this->confirmOrder($oBasket, $orderUuid);
-
-        return $iSuccess;
+    protected function getMonduOrderPlacement(): MonduOrderPlacement
+    {
+        return oxNew(MonduOrderPlacement::class)->setClient($this->_client);
     }
 
     /**
@@ -163,128 +159,11 @@ class OrderController extends OrderController_parent
     protected function rejectChangedBasket(Basket $oBasket, $orderUuid): string
     {
         Registry::getSession()->deleteVariable(MonduCheckoutController::SESSION_ORDER_AMOUNT);
-        $this->cancelUnplacedMonduOrder($orderUuid, 'basket changed');
+        $this->getMonduOrderPlacement()->cancelUnplacedMonduOrder((string) $orderUuid, 'basket changed');
 
         $next = $oBasket->getProductsCount() ? 'order' : 'basket';
         Registry::getUtilsView()->addErrorToDisplay('MONDU_BASKET_CHANGED', false, true, '', $next);
 
         return $next;
-    }
-
-    /**
-     * OXID did not place the order after the buyer authorized the payment on the hosted checkout (for example the
-     * payment method or the shipping is not valid any more). The authorized Mondu order would stay open without an
-     * OXID order, so it is canceled. The buyer gets the OXID error and can order again.
-     */
-    protected function cancelUnplacedMonduOrder($orderUuid, $orderState): void
-    {
-        // an OXID order for this Mondu order exists already, e.g. the buyer came back twice
-        $stored = DatabaseProvider::getDb()->getOne(
-            'SELECT 1 FROM oemondu_orders WHERE order_uuid = ?',
-            [$orderUuid]
-        );
-        if ($stored) {
-            return;
-        }
-
-        $this->_client->cancelOrder($orderUuid);
-        $this->_logger->warning(
-            "MonduOrderController [cancelUnplacedMonduOrder]: OXID did not place the order (state {$orderState}), Mondu order {$orderUuid} canceled"
-        );
-    }
-
-    /**
-     * Fallback after the order is placed: if the OXID order still differs from the Mondu order (the basket check
-     * above could not run, or the stored order differs from the basket), the Mondu order is adjusted to it. If Mondu does not accept the adjustment,
-     * the order is moved to the problems folder so that the merchant sees it before invoicing.
-     */
-    protected function syncMonduOrderAmount($orderId, $orderUuid): void
-    {
-        if (!$orderId || !$orderUuid) {
-            return;
-        }
-
-        $order = oxNew(Order::class);
-        if (!$order->load($orderId)) {
-            return;
-        }
-
-        $monduOrder = $this->_client->getMonduOrder($orderUuid);
-        if (!$monduOrder || !isset($monduOrder['real_price_cents'])) {
-            return;
-        }
-
-        $adjustmentMapper = oxNew(MonduAdjustmentMapper::class);
-        $oxidAmount = $adjustmentMapper->getOrderAmounts($order)['gross_amount_cents'];
-        $monduAmount = (int) $monduOrder['real_price_cents'];
-
-        if ($oxidAmount === $monduAmount) {
-            return;
-        }
-
-        $this->_client->adjustOrder($orderUuid, $adjustmentMapper->getMappedOrderData($order));
-
-        // the adjust response does not carry the recalculated amount, read the order again
-        $adjusted = $this->_client->getMonduOrder($orderUuid);
-        if ($adjusted && (int) ($adjusted['real_price_cents'] ?? -1) === $oxidAmount) {
-            $this->_logger->info(
-                "MonduOrderController [syncMonduOrderAmount]: order {$orderUuid} adjusted from {$monduAmount} to {$oxidAmount} cents"
-            );
-            return;
-        }
-
-        $this->_logger->error(
-            "MonduOrderController [syncMonduOrderAmount]: Mondu order {$orderUuid} has {$monduAmount} cents, "
-            . "OXID order {$order->getFieldData('oxorder__oxordernr')} has {$oxidAmount} cents, the adjustment was not accepted"
-        );
-        DatabaseProvider::getDb()->execute(
-            "UPDATE oxorder SET oxfolder = 'ORDERFOLDER_PROBLEMS' WHERE oxid = ?",
-            [$orderId]
-        );
-    }
-
-    /**
-     * @param $oBasket
-     * @param $orderUuid
-     * @return void
-     * @throws \OxidEsales\Eshop\Core\Exception\DatabaseConnectionException
-     * @throws \OxidEsales\Eshop\Core\Exception\DatabaseErrorException
-     */
-    protected function confirmOrder($oBasket, $orderUuid)
-    {
-        if (!$oBasket->getOrderId()) {
-            return;
-        }
-
-        $data = [];
-        $order = oxNew(Order::class);
-        $order->load($oBasket->getOrderId());
-        $data['external_reference_id'] = (string) $order->getFieldData('oxorder__oxordernr');
-
-        $this->_logger->debug('MonduOrderController [execute $data]: ' . print_r($data, true));
-        $this->_logger->debug('MonduOrderController [execute $orderUuid]: ' . print_r($orderUuid, true));
-        $response = $this->_client->confirmOrder($orderUuid, $data);
-        $this->_logger->debug('MonduOrderController [execute $response]: ' . print_r($response, true));
-
-        if (isset($response['state']) && ($response['state'] == 'confirmed' || $response['state'] == 'pending')) {
-            $isPending = $response['state'] == 'pending';
-
-            if ($isPending) {
-                $sQuery = "
-                    UPDATE 
-                        oxorder
-                    SET 
-                        oxfolder = 'ORDERFOLDER_PROBLEMS', 
-                        oxtransstatus = 'PENDING'
-                    WHERE 
-                        OXORDERNR = '{$order->getFieldData('oxorder__oxordernr')}'
-                ";
-                DatabaseProvider::getDb()->execute($sQuery);
-            }
-
-            $this->_logger->debug(
-                'MonduOrderController [execute $response]: ' . print_r($response, true)
-            );
-        }
     }
 }

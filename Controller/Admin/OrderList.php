@@ -42,10 +42,50 @@ class OrderList extends OrderList_parent
         parent::deleteEntry();
     }
 
+    /**
+     * Mondu states in which the order is closed and can't be canceled again.
+     */
+    protected const CLOSED_MONDU_STATES = ['canceled', 'declined'];
+
+    /**
+     * Cancels the Mondu order. An order that is already canceled or declined in Mondu (for example
+     * canceled in OXID before it is deleted) needs no cancel request.
+     */
     protected function cancelMonduOrder()
     {
-        if ($this->_oMonduOrder) {
-            return $this->_client->cancelOrder($this->_oMonduOrder->getFieldData('order_uuid'));
+        if (!$this->_oMonduOrder) {
+            return false;
+        }
+
+        $orderUuid = $this->_oMonduOrder->getFieldData('order_uuid');
+        if ($this->isMonduOrderClosed($orderUuid)) {
+            return true;
+        }
+
+        $response = $this->_client->cancelOrder($orderUuid);
+        if ($response) {
+            $this->_oMonduOrder->updateOrderState('canceled');
+            return true;
+        }
+
+        // the cancel can also fail because the order was closed in Mondu in the meantime
+        return $this->isMonduOrderClosed($orderUuid, true);
+    }
+
+    protected function isMonduOrderClosed($orderUuid, bool $askMondu = false): bool
+    {
+        if (in_array($this->_oMonduOrder->getFieldData('order_state'), self::CLOSED_MONDU_STATES, true)) {
+            return true;
+        }
+
+        if (!$askMondu) {
+            return false;
+        }
+
+        $monduOrder = $this->_client->getMonduOrder($orderUuid);
+        if ($monduOrder && in_array($monduOrder['state'] ?? null, self::CLOSED_MONDU_STATES, true)) {
+            $this->_oMonduOrder->updateOrderState($monduOrder['state']);
+            return true;
         }
 
         return false;

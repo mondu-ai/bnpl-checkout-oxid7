@@ -76,6 +76,15 @@ class MonduClient
         return $paymentMethods['payment_methods'] ?? null;
     }
 
+    /**
+     * Net terms of the merchant account, one row per country: [['net_term' => 30, 'country_code' => 'DE'], ...]
+     */
+    public function getPaymentTerms(): ?array
+    {
+        $response = $this->sendRequest('GET', 'payment_terms', [], false);
+        return isset($response['payment_terms']) && is_array($response['payment_terms']) ? $response['payment_terms'] : null;
+    }
+
     public function cancelOrder($orderUuid)
     {
         $order = $this->sendRequest('POST', 'orders/' . $orderUuid . '/cancel');
