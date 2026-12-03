@@ -72,7 +72,8 @@ class MonduOrderPlacement
             oxNew(PendingCheckout::class)->delete($orderUuid);
             // the order is stored (also when only the order mail failed)
             $this->syncMonduOrderAmount($basket->getOrderId(), $orderUuid);
-        } elseif ($state !== Order::ORDER_STATE_ORDEREXISTS) {
+        } else {
+            // also on ORDEREXISTS: an order with this id exists, but not for this Mondu order
             $this->cancelUnplacedMonduOrder($orderUuid, $state);
         }
 

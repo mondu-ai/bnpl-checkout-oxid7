@@ -19,7 +19,11 @@ class PendingCheckout
     public const TABLE_NAME = 'oemondu_pending_checkouts';
 
     /** Session variables the order is placed with. */
-    public const SESSION_VARIABLES = ['usr', 'paymentid', 'sShipSet', 'deladrid', 'dynvalue', 'ordrem', 'sess_challenge'];
+    public const SESSION_VARIABLES = [
+        'usr', 'paymentid', 'sShipSet', 'deladrid', 'dynvalue', 'ordrem', 'sess_challenge',
+        // the stock the buyer reserved, when basket reservations are on (BasketReservation)
+        'basketReservationToken',
+    ];
 
     /** Entries the webhook did not need are removed after this time. */
     protected const MAX_AGE_DAYS = 7;
@@ -51,6 +55,13 @@ class PendingCheckout
             $variables[$name] = $session->getVariable($name);
         }
 
+        $this->write(function () use ($orderUuid, $basket, $deliveryAddressMd5, $variables) {
+            $this->insert($orderUuid, $basket, $deliveryAddressMd5, $variables);
+        });
+    }
+
+    protected function insert(string $orderUuid, Basket $basket, string $deliveryAddressMd5, array $variables): void
+    {
         $db = DatabaseProvider::getDb();
         $db->execute(
             "DELETE FROM `" . self::TABLE_NAME . "` WHERE `CREATED_AT` < NOW() - INTERVAL " . self::MAX_AGE_DAYS . " DAY"
@@ -75,10 +86,15 @@ class PendingCheckout
      */
     public function load(string $orderUuid): ?array
     {
-        $row = DatabaseProvider::getDb(DatabaseProvider::FETCH_MODE_ASSOC)->getRow(
-            "SELECT * FROM `" . self::TABLE_NAME . "` WHERE `ORDER_UUID` = ?",
-            [$orderUuid]
-        );
+        try {
+            $row = DatabaseProvider::getDb(DatabaseProvider::FETCH_MODE_ASSOC)->getRow(
+                "SELECT * FROM `" . self::TABLE_NAME . "` WHERE `ORDER_UUID` = ?",
+                [$orderUuid]
+            );
+        } catch (\Throwable $e) {
+            // the table is missing until the module is activated again after an update
+            return null;
+        }
         if (!$row) {
             return null;
         }
@@ -100,20 +116,60 @@ class PendingCheckout
 
     public function getShopId(string $orderUuid): ?int
     {
-        $shopId = DatabaseProvider::getDb()->getOne(
-            "SELECT `OXSHOPID` FROM `" . self::TABLE_NAME . "` WHERE `ORDER_UUID` = ?",
-            [$orderUuid]
-        );
+        try {
+            $shopId = DatabaseProvider::getDb()->getOne(
+                "SELECT `OXSHOPID` FROM `" . self::TABLE_NAME . "` WHERE `ORDER_UUID` = ?",
+                [$orderUuid]
+            );
+        } catch (\Throwable $e) {
+            return null;
+        }
 
         return $shopId ? (int) $shopId : null;
     }
 
     public function delete(string $orderUuid): void
     {
-        DatabaseProvider::getDb()->execute(
-            "DELETE FROM `" . self::TABLE_NAME . "` WHERE `ORDER_UUID` = ?",
-            [$orderUuid]
-        );
+        $this->write(function () use ($orderUuid) {
+            DatabaseProvider::getDb()->execute(
+                "DELETE FROM `" . self::TABLE_NAME . "` WHERE `ORDER_UUID` = ?",
+                [$orderUuid]
+            );
+        });
+    }
+
+    /**
+     * The table is created on activation. A shop updated without activating the module again does not have it
+     * yet: it is created here, and if that fails too the checkout goes on without the recovery.
+     */
+    protected function write(callable $query): void
+    {
+        try {
+            $query();
+            return;
+        } catch (\Throwable $e) {
+        }
+
+        try {
+            self::createTable();
+            $query();
+        } catch (\Throwable $e) {
+            Registry::getLogger()->error('MonduPendingCheckout: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Starts a new order id for the session when the current one belongs to a placed order. This happens when
+     * the webhook placed the order (see CheckoutRecovery) and the buyer orders again in the same session: OXID
+     * would take the new order for the placed one.
+     */
+    public static function renewUsedChallenge(): void
+    {
+        $session = Registry::getSession();
+        $challenge = $session->getVariable('sess_challenge');
+        if ($challenge && DatabaseProvider::getDb()->getOne('SELECT 1 FROM `oxorder` WHERE `OXID` = ?', [$challenge])) {
+            $session->setVariable('sess_challenge', Registry::getUtilsObject()->generateUID());
+        }
     }
 
     /**

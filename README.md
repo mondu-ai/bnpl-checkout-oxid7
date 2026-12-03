@@ -10,6 +10,16 @@ composer require mondu/bnpl-checkout-oxid7
 
 Composer installs the module and its configuration, no separate install command is needed.
 
+### Update
+
+Run in the root directory of the shop:
+
+```
+composer update mondu/bnpl-checkout-oxid7
+```
+
+Then deactivate and activate the Mondu module once (_Admin Dashboard -> Extensions -> Modules -> Mondu_). Activation adds new payment methods and database tables and updates the payment names of earlier versions, the module settings stay.
+
 ### Module configuration
 
 1. After successful installation, Mondu BNPL module should be visible in admin dashboard (_Admin Dashboard -> Extensions -> Modules_)
@@ -18,7 +28,7 @@ Composer installs the module and its configuration, no separate install command 
 
     > NOTE: Page in shop `page/checkout/order.tpl` should have smarty block `checkout_order_btn_confirm_bottom` that wraps up submission form with id `orderConfirmAgbBottom`. Module uses this block to hook into the `orderConfirmAgbBottom` form submit event: it creates the order on Mondu side and redirects the buyer to the Mondu hosted checkout.
 
-    > NOTE: On module activation, the Mondu payment methods are added and activated: Invoice, SEPA direct debit, Installments, Installments via bank transfer and Instant Pay. A method added by a module update gets the countries, shipping methods and user groups of the Invoice method. Payment method names from earlier module versions are updated to the current names, names you changed stay as they are.
+    > NOTE: On module activation, the Mondu payment methods are added and activated: Invoice, SEPA direct debit, Installments, Installments via bank transfer and Instant Pay. A method added by a module update gets the countries, shipping methods and user groups of the Invoice method. Payment method names from earlier module versions are updated to the current names and their data privacy notice is removed from the description, names and texts you changed stay as they are.
 
 4. Navigate to Mondu module settings page (_Extensions -> Modules -> Mondu -> Settings tab_)
 
@@ -28,7 +38,7 @@ Composer installs the module and its configuration, no separate install command 
     3. Activate Mondu logging (if you want to allow logging of all errors to oemondu.log file, located inside your log directory)
 ```
 
-    In the _Payment terms_ group you select, per payment method, the payment terms the buyer can choose in the checkout. The lists show the terms your Mondu account has for the method (they appear once a valid API key is saved; without one the setting is a comma separated list in days, e.g. `30,60`). With several terms the buyer picks one, a single term is shown as text. The checkout only offers the terms your Mondu account has for the buyer's country. None selected: no term is sent and Mondu uses your default term.
+    In the _Payment terms_ group you select, per payment method, the payment terms the buyer can choose in the checkout. The lists show the terms your Mondu account has for the method (they appear once a valid API key is saved; without one the setting is a comma separated list in days, e.g. `30,60`). With several terms the buyer picks one, a single term is shown as text. The checkout only offers the terms your Mondu account has for the buyer's country. None selected, or none of them available for the country: no term is sent and Mondu uses your default term.
 
 5. Save settings
 

@@ -105,8 +105,8 @@ class Events
     }
 
     /**
-     * Replaces the payment names and the data privacy notice of earlier module versions with the current names.
-     * Texts the merchant changed stay as they are.
+     * Replaces the payment names of earlier module versions with the current names and removes their data privacy
+     * notice from the description. Names the merchant changed and the merchant's own description text stay.
      */
     protected static function updatePaymentTexts()
     {
@@ -132,12 +132,10 @@ class Events
                 }
 
                 $longDescription = (string) $payment->oxpayments__oxlongdesc->rawValue;
-                foreach (MonduPayment::PREVIOUS_DEFAULTS['description_markers'] as $marker) {
-                    if (stripos($longDescription, $marker) !== false) {
-                        $payment->oxpayments__oxlongdesc = new Field($translation['description']);
-                        $changed = true;
-                        break;
-                    }
+                $withoutNotice = MonduPayment::removePreviousNotice($longDescription);
+                if ($withoutNotice !== $longDescription) {
+                    $payment->oxpayments__oxlongdesc = new Field($withoutNotice !== '' ? $withoutNotice : $translation['description']);
+                    $changed = true;
                 }
 
                 if ($changed) {

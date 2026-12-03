@@ -31,7 +31,11 @@ class CheckoutRecovery
      */
     public function recover(string $orderUuid): bool
     {
-        $locked = PendingCheckout::lock($orderUuid);
+        if (!PendingCheckout::lock($orderUuid)) {
+            // the buyer's request is placing the order, Mondu sends the webhook again
+            $this->logger->info("MonduCheckoutRecovery [recover]: {$orderUuid} is locked, not placed now");
+            return false;
+        }
 
         try {
             return $this->recoverLocked($orderUuid);
@@ -39,9 +43,7 @@ class CheckoutRecovery
             $this->logger->error("MonduCheckoutRecovery [recover]: {$orderUuid}: " . $e->getMessage());
             return false;
         } finally {
-            if ($locked) {
-                PendingCheckout::unlock($orderUuid);
-            }
+            PendingCheckout::unlock($orderUuid);
         }
     }
 
@@ -55,6 +57,13 @@ class CheckoutRecovery
         $pendingCheckout = oxNew(PendingCheckout::class);
         $checkout = $pendingCheckout->load($orderUuid);
         if (!$checkout) {
+            return false;
+        }
+
+        $shopId = (int) Registry::getConfig()->getShopId();
+        if ($checkout['shop_id'] !== $shopId) {
+            // the webhook runs in the shop of its URL; articles, assignments and settings of another shop would be used
+            $this->logger->error("MonduCheckoutRecovery [recover]: {$orderUuid} belongs to shop {$checkout['shop_id']}, the webhook runs in shop {$shopId}, not placed");
             return false;
         }
 

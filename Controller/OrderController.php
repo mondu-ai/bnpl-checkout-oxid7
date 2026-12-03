@@ -49,6 +49,14 @@ class OrderController extends OrderController_parent
         return $shopUrl . '&cl=payment&payerror=2';
     }
 
+    public function render()
+    {
+        // the webhook may have placed an order with the id of this session, see PendingCheckout
+        PendingCheckout::renewUsedChallenge();
+
+        return parent::render();
+    }
+
     /**
      * @throws \Exception
      */

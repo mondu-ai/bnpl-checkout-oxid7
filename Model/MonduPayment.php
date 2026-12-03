@@ -67,8 +67,9 @@ class MonduPayment extends MonduPayment_parent
     ];
 
     /**
-     * Names and descriptions that earlier versions of the module created. On activation they are replaced by
-     * the current ones; a name or description the merchant changed is kept.
+     * Names and the data privacy notice that earlier versions of the module created. On activation the names are
+     * replaced by the current ones (a name the merchant changed is kept) and the notice is removed from the
+     * description (the merchant's own text in it is kept).
      */
     public const PREVIOUS_DEFAULTS = [
         'names' => [
@@ -88,6 +89,24 @@ class MonduPayment extends MonduPayment_parent
             'mondu.ai/nl/information-nach-art-13-datenschutzgrundverordnung-fur-kaufer',
         ],
     ];
+
+    /**
+     * Removes the sentence with the old data privacy notice (the text before its link, the link and the full stop)
+     * from a payment description.
+     */
+    public static function removePreviousNotice(string $description): string
+    {
+        foreach (self::PREVIOUS_DEFAULTS['description_markers'] as $marker) {
+            $description = preg_replace(
+                '~[^.<>]*<a\\b[^>]*' . preg_quote($marker, '~') . '[^>]*>.*?</a>\\.?~is',
+                '',
+                $description
+            );
+        }
+
+        // the paragraph the notice was in, when the editor wrapped it
+        return trim(preg_replace('~<p>\\s*</p>~i', '', $description));
+    }
 
     public static function getMonduPaymentMethodFromPaymentId($paymentId)
     {

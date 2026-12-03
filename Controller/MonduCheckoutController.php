@@ -30,6 +30,7 @@ class MonduCheckoutController extends \OxidEsales\Eshop\Application\Controller\F
     public function createOrder()
     {
         $session = Registry::getSession();
+        PendingCheckout::renewUsedChallenge();
         // the id of the OXID order; the webhook that places the order when the buyer does not come back uses it too
         if (!$session->getVariable('sess_challenge')) {
             $session->setVariable('sess_challenge', Registry::getUtilsObject()->generateUID());

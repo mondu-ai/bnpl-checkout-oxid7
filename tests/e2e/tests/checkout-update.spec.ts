@@ -130,6 +130,18 @@ test('order is placed from the order/authorized webhook when the buyer does not 
   expect((await sendWebhook(page, { topic: 'order/confirmed', order_uuid: order.uuid, order_state: 'confirmed' })).status()).toBe(200);
   expect(sql(`select count(*) from oemondu_orders where order_uuid = ${quote(order.uuid)}`)).toBe('1');
 
+  // the buyer orders again in the same session: the new Mondu order gets a new OXID order id
+  await page.unroute(/cl=oemonducheckout/);
+  const second = await captureMonduOrder(page);
+  await page.goto('/index.php?cl=order');
+  await submitOrder(page);
+  await page.waitForURL('**mondu.ai/**', { timeout: 60_000 });
+  const secondSession = JSON.parse(
+    sql(`select session_data from oemondu_pending_checkouts where order_uuid = ${quote(second.uuid)}`),
+  );
+  expect(secondSession.sess_challenge).toBeTruthy();
+  expect(secondSession.sess_challenge, 'not the id of the placed order').not.toBe(placed!.id);
+
   // the buyer comes back after all (e.g. from the browser history): the thank-you page, no second order
   await page.goto(cut.returnUrl);
   await expect(page).toHaveURL(/cl=thankyou/);
@@ -349,6 +361,27 @@ test.describe('net term settings', () => {
       sql(`delete from oxobject2payment where oxid = 'e2e-mondu-invoice-at'`);
     }
   });
+
+  test('no net term is offered in a country the Mondu account has no terms for', async ({ page }) => {
+    // the sandbox account has no invoice terms for Switzerland
+    await page.context().clearCookies();
+    const switzerland = sql(`select oxid from oxcountry where oxisoalpha2 = 'CH'`);
+    sql(`insert ignore into oxobject2payment (oxid, oxpaymentid, oxobjectid, oxtype) values ('e2e-mondu-invoice-ch', 'oxmondu_invoice', ${quote(switzerland)}, 'oxcountry')`);
+    try {
+      await goToOrderStep(page, 'oxmondu_invoice', {
+        country: 'Schweiz',
+        extra: { oxzip: '8001', oxcity: 'Zürich', oxstreet: 'Bahnhofstrasse', oxstreetnr: '1' },
+        onPayment: async (p) => {
+          const item = p.locator('#payment_oxmondu_invoice').locator('xpath=ancestor::div[contains(@class,"well")][1]');
+          await expect(item.locator('select')).toHaveCount(0);
+          await expect(item).not.toContainText(/\d+ Tage/);
+          await expect(p.locator('[name="dynvalue[mondu_net_term_oxmondu_invoice]"]')).toHaveCount(0);
+        },
+      });
+    } finally {
+      sql(`delete from oxobject2payment where oxid = 'e2e-mondu-invoice-ch'`);
+    }
+  });
 });
 
 // --- admin ---
@@ -406,7 +439,7 @@ test('updating from the previous version: names and texts are replaced, missing 
   // state of 1.0.6: old names, the data privacy notice, no Pay Now
   const notice = '<p>Hinweise zur Verarbeitung Ihrer personenbezogenen Daten durch die Mondu GmbH finden Sie <a href="https://www.mondu.ai/de/datenschutzgrundverordnung-kaeufer/">hier</a>.</p>';
   sql(`update oxpayments set oxdesc = 'Mondu | Rechnungskauf - Später per Banküberweisung bezahlen', oxdesc_1 = 'Mondu | Invoice - Pay later by bank transfer', oxlongdesc = ${quote(notice)} where oxid = 'oxmondu_invoice'`);
-  sql(`update oxpayments set oxdesc = 'Meine SEPA-Lastschrift' where oxid = 'oxmondu_direct_debit'`);
+  sql(`update oxpayments set oxdesc = 'Meine SEPA-Lastschrift', oxlongdesc = ${quote('<p>Zahlbar per Lastschrift.</p>' + notice)} where oxid = 'oxmondu_direct_debit'`);
   sql(`delete from oxobject2payment where oxpaymentid = 'oxmondu_pay_now'`);
   sql(`delete from oxobject2group where oxobjectid = 'oxmondu_pay_now'`);
   sql(`delete from oxpayments where oxid = 'oxmondu_pay_now'`);
@@ -429,6 +462,8 @@ test('updating from the previous version: names and texts are replaced, missing 
     expect(invoice[2] ?? '').not.toContain('datenschutzgrundverordnung');
     // a name the merchant chose stays
     expect(sql(`select oxdesc from oxpayments where oxid = 'oxmondu_direct_debit'`)).toBe('Meine SEPA-Lastschrift');
+    // the merchant's own description text stays, only the old notice goes
+    expect(sql(`select oxlongdesc from oxpayments where oxid = 'oxmondu_direct_debit'`)).toBe('<p>Zahlbar per Lastschrift.</p>');
 
     expect(sql(`select oxdesc from oxpayments where oxid = 'oxmondu_pay_now'`)).toBe('Echtzeitüberweisung');
     expect(

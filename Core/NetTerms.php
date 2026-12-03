@@ -46,12 +46,13 @@ class NetTerms
         }
 
         $accountTerms = $this->getAccountTerms($monduMethod);
-        if ($accountTerms === null || !isset($accountTerms[$countryCode])) {
-            // Mondu did not answer, or has no terms for the country: the merchant setting decides
+        if ($accountTerms === null) {
+            // Mondu did not answer: the merchant setting decides
             return $configured;
         }
 
-        return array_values(array_intersect($configured, $accountTerms[$countryCode]));
+        // no terms for the country: no term is sent, Mondu would refuse any other
+        return array_values(array_intersect($configured, $accountTerms[$countryCode] ?? []));
     }
 
     /**
