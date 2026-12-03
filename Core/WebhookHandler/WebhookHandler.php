@@ -73,9 +73,15 @@ class WebhookHandler
 
         $orderId = $monduOrder->getFieldData('oemondu_orders__oxid_order_id');
 
-        if (stripos($topic, 'confirmed') !== false || stripos($topic, 'authorized') !== false) {
+        if (stripos($topic, 'confirmed') !== false) {
             DatabaseProvider::getDb()->execute(
                 "UPDATE oxorder SET oxfolder = 'ORDERFOLDER_NEW', oxtransstatus = 'OK' WHERE oxid = ?",
+                [$orderId]
+            );
+        } elseif (stripos($topic, 'authorized') !== false) {
+            // can arrive after the order was confirmed as pending (Pay Now), which order/confirmed ends
+            DatabaseProvider::getDb()->execute(
+                "UPDATE oxorder SET oxfolder = 'ORDERFOLDER_NEW', oxtransstatus = 'OK' WHERE oxid = ? AND oxtransstatus <> 'PENDING'",
                 [$orderId]
             );
         } elseif (stripos($topic, 'declined') !== false) {
@@ -85,7 +91,9 @@ class WebhookHandler
             );
         }
 
-        if (!empty($params['order_state'])) {
+        $currentState = $monduOrder->getFieldData('oemondu_orders__order_state');
+        $isLateAuthorized = stripos($topic, 'authorized') !== false && in_array($currentState, ['pending', 'confirmed'], true);
+        if (!empty($params['order_state']) && !$isLateAuthorized) {
             $monduOrder->updateOrderState($params['order_state']);
         }
         if ($isAuthorized && !$monduOrder->getFieldData('oemondu_orders__authorized_net_term')) {

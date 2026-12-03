@@ -60,8 +60,10 @@ class OrderMain extends OrderMain_parent
             if (MonduHelper::isOrderAdjusted($oldOrder, $newOrder)) {
                 $this->_monduAdjustmentProcessor->setOrder($newOrder);
 
-                if (!$this->_monduAdjustmentProcessor->adjustMonduOrder()) {
-                    MonduHelper::showErrorMessage('MONDU_ADJUST_ORDER_ERROR');
+                // a Pay Now order is paid already, its amount is not changed
+                $isPayNow = MonduHelper::isPayNowOrder($oldOrder);
+                if ($isPayNow || !$this->_monduAdjustmentProcessor->adjustMonduOrder()) {
+                    MonduHelper::showErrorMessage($isPayNow ? 'MONDU_PAY_NOW_ADJUST_ERROR' : 'MONDU_ADJUST_ORDER_ERROR');
                     $oldDelSetId = $oldOrder->getDelSet()->getId();
                     $newOrder->assign($oldOrder);
                     $newOrder->oxorder__oxdiscount->value = $oldOrder->oxorder__oxdiscount->value;

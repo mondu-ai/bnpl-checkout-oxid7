@@ -33,8 +33,24 @@ Playwright end-to-end check of the Mondu checkout in the OXID storefront.
 5. A quantity change of a variant article in the admin adjusts the Mondu order.
 6. A canceled order can be deleted.
 7. Instant Pay and Installments via bank transfer create a Mondu order.
+8. The buyer comes back after the webhook placed the order: the thank-you page, no second order.
+9. The webhook places the order with the amounts the buyer confirmed, also when OXID would calculate the
+   shipping differently now.
+10. The net term settings list the terms of the Mondu account per payment method (`GET /payment_terms`), the
+    selection is saved; a single term is shown as text in the checkout; a buyer from Austria only gets the
+    terms the account has there (the test assigns Austria to the invoice method for the run).
+11. The admin asks before shipping and before resetting the shipping date; the payment method can't be changed.
+12. Updating from 1.0.6: deactivating and activating in the admin replaces the old names and the data privacy
+    notice, keeps names the merchant changed and adds Instant Pay with the assignments of the invoice method.
 
-It needs the invoice net terms `30,60` in the module settings, `E2E_ADMIN_PASSWORD` and the webhook secret
+`tests/pay-now.spec.ts` (Instant Pay paid with the "Mock Redirect Bank" of the sandbox):
+
+1. The order is placed in the new orders as `PENDING` (Mondu state pending), a late `order/authorized` does not
+   change that, `order/confirmed` sets it to `OK`; the articles can not be changed in the admin.
+2. The buyer pays in another browser (as from a banking app) and comes back without the shop session: the order
+   is neither placed nor canceled by that return, the `order/authorized` webhook places it.
+
+They need the invoice net terms `30,60` in the module settings, `E2E_ADMIN_PASSWORD` and the webhook secret
 (`E2E_WEBHOOK_SECRET`, or read from the module configuration in the container `E2E_SHOP_CONTAINER`, default
 `shop-oxid7`).
 

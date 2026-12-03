@@ -21,6 +21,8 @@ use Psr\Log\LoggerInterface;
  */
 class MonduOrderPlacement
 {
+    public const PAY_NOW_PAYMENT_ID = 'oxmondu_pay_now';
+
     protected MonduClient $client;
     protected LoggerInterface $logger;
 
@@ -158,10 +160,23 @@ class MonduOrderPlacement
         $response = $this->client->confirmOrder($orderUuid, $data);
         $this->logger->debug('MonduOrderPlacement [confirmOrder $response]: ' . print_r($response, true));
 
-        if (($response['state'] ?? null) === 'pending') {
+        $state = $response['state'] ?? null;
+        if ($state) {
             DatabaseProvider::getDb()->execute(
-                "UPDATE oxorder SET oxfolder = 'ORDERFOLDER_PROBLEMS', oxtransstatus = 'PENDING' WHERE oxid = ?",
-                [$order->getId()]
+                'UPDATE oemondu_orders SET order_state = ? WHERE order_uuid = ?',
+                [$state, $orderUuid]
+            );
+        }
+
+        if ($state === 'pending') {
+            // Pay Now: the payment is on its way, the order is regular and stays in the new orders (order/confirmed
+            // follows when the money arrived). Other methods: the order is reviewed by Mondu first.
+            $folder = $order->getFieldData('oxorder__oxpaymenttype') === self::PAY_NOW_PAYMENT_ID
+                ? 'ORDERFOLDER_NEW'
+                : 'ORDERFOLDER_PROBLEMS';
+            DatabaseProvider::getDb()->execute(
+                "UPDATE oxorder SET oxfolder = ?, oxtransstatus = 'PENDING' WHERE oxid = ?",
+                [$folder, $order->getId()]
             );
         }
     }

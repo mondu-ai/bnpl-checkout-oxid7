@@ -89,6 +89,14 @@ class MonduHelper
         return $mappedArr1 === $mappedArr2;
     }
 
+    /**
+     * Pay Now orders are paid by the buyer right away, Mondu does not adjust them.
+     */
+    public static function isPayNowOrder($order): bool
+    {
+        return $order && $order->getFieldData('oxorder__oxpaymenttype') === 'oxmondu_pay_now';
+    }
+
     public static function isOrderAdjusted($oldOrder, $newOrder)
     {
         return $oldOrder->getOrderCurrency()->name != $newOrder->getOrderCurrency()->name ||

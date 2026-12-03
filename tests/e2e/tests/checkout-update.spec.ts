@@ -1,8 +1,7 @@
-import { createHmac } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
-import { test, expect, Page, Route } from '@playwright/test';
+import { test, expect, Page } from '@playwright/test';
 import {
   adminLogin,
+  blockReturnToShop,
   captureMonduOrder,
   confirmHostedCheckout,
   dbConfigured,
@@ -11,9 +10,13 @@ import {
   makeShippingRulesUnambiguous,
   monduApiKey,
   openOrderOverview,
+  placedOrder,
   quote,
+  sendWebhook,
+  shopExec,
   sql,
   submitOrder,
+  waitForMonduState,
 } from './helpers';
 
 /**
@@ -38,40 +41,6 @@ test.beforeAll(() => {
   restoreShippingRules = makeShippingRulesUnambiguous();
 });
 test.afterAll(() => restoreShippingRules());
-
-function webhookSecret(): string {
-  if (process.env.E2E_WEBHOOK_SECRET) return process.env.E2E_WEBHOOK_SECRET;
-  const container = process.env.E2E_SHOP_CONTAINER ?? 'shop-oxid7';
-  const yaml = execFileSync('docker', [
-    'exec', container, 'sh', '-c', 'cat /var/www/html/var/configuration/shops/1/modules/oemondu.yaml',
-  ]).toString();
-  const match = yaml.match(/oemonduWebhookSecret:[\s\S]*?value:\s*'?([^'\n]+)'?/);
-  return match ? match[1].trim() : '';
-}
-
-async function sendWebhook(page: Page, payload: Record<string, unknown>) {
-  const body = JSON.stringify(payload);
-  const signature = createHmac('sha256', webhookSecret()).update(body).digest('hex');
-  return page.request.post('/index.php?cl=oemonduwebhooks', {
-    data: body,
-    headers: { 'Content-Type': 'application/json', 'X-Mondu-Signature': signature },
-  });
-}
-
-function placedOrder(uuid: string): { id: string; number: string } | null {
-  const row = sql(
-    `select o.oxid, o.oxordernr from oemondu_orders m join oxorder o on o.oxid = m.oxid_order_id where m.order_uuid = ${quote(uuid)}`,
-  );
-  if (!row) return null;
-  const [id, number] = row.split('\t');
-  return { id, number };
-}
-
-async function waitForMonduState(page: Page, uuid: string, states: string[]) {
-  await expect
-    .poll(async () => (await getMonduOrder(page.request, uuid)).state, { timeout: 60_000, intervals: [2_000] })
-    .toMatch(new RegExp(`^(${states.join('|')})$`));
-}
 
 test('payment page shows the new names and logos, no data privacy text', async ({ page }) => {
   await goToOrderStep(page, 'oxmondu_invoice', {
@@ -127,29 +96,7 @@ test('buyer picks a net term, Mondu authorizes it and the admin order view shows
 
 test('order is placed from the order/authorized webhook when the buyer does not come back', async ({ page }) => {
   const order = await captureMonduOrder(page);
-  const shopHost = new URL(process.env.E2E_BASE_URL ?? 'http://localhost:18007').host;
-
-  // the buyer "closes the tab": the way back to the shop after the hosted checkout is cut
-  let returnBlocked = false;
-  const blockReturn = async (route: Route) => {
-    const request = route.request();
-    if (request.url().includes('fnc=execute') && request.url().includes(shopHost)) {
-      returnBlocked = true;
-      return route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>tab closed</body></html>' });
-    }
-    if (request.isNavigationRequest() && request.url().includes('mondu.ai')) {
-      // Mondu sends the buyer back with a redirect, which page.route() does not see on its own
-      const response = await route.fetch({ maxRedirects: 0 });
-      const location = response.headers()['location'] ?? '';
-      if (response.status() >= 300 && response.status() < 400 && location.includes(shopHost)) {
-        returnBlocked = true;
-        return route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>tab closed</body></html>' });
-      }
-      return route.fulfill({ response });
-    }
-    return route.fallback();
-  };
-  await page.route('**/*', blockReturn);
+  const cut = await blockReturnToShop(page);
 
   await goToOrderStep(page, 'oxmondu_invoice');
   await submitOrder(page);
@@ -160,9 +107,9 @@ test('order is placed from the order/authorized webhook when the buyer does not 
   await confirmButton.click({ force: true });
 
   await waitForMonduState(page, order.uuid, ['authorized']);
-  await expect.poll(() => returnBlocked, { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => cut.blocked, { timeout: 30_000 }).toBe(true);
   expect(placedOrder(order.uuid), 'no OXID order before the webhook').toBeNull();
-  await page.unroute('**/*', blockReturn);
+  await cut.release();
 
   const response = await sendWebhook(page, {
     topic: 'order/authorized',
@@ -181,6 +128,12 @@ test('order is placed from the order/authorized webhook when the buyer does not 
 
   // a second webhook does not place a second order
   expect((await sendWebhook(page, { topic: 'order/confirmed', order_uuid: order.uuid, order_state: 'confirmed' })).status()).toBe(200);
+  expect(sql(`select count(*) from oemondu_orders where order_uuid = ${quote(order.uuid)}`)).toBe('1');
+
+  // the buyer comes back after all (e.g. from the browser history): the thank-you page, no second order
+  await page.goto(cut.returnUrl);
+  await expect(page).toHaveURL(/cl=thankyou/);
+  await expect(page.locator('body')).toContainText(placed!.number);
   expect(sql(`select count(*) from oemondu_orders where order_uuid = ${quote(order.uuid)}`)).toBe('1');
 });
 
@@ -258,3 +211,236 @@ for (const [paymentId, monduMethod] of [
     expect(monduOrder.payment_method).toBe(monduMethod === 'installment_by_invoice' ? 'invoice' : monduMethod);
   });
 }
+
+test('the webhook places the order with the amount the buyer confirmed, also when shipping is calculated differently now', async ({
+  page,
+}) => {
+  // OXID can calculate the shipping of the same basket differently in the webhook request, e.g. when two shipping
+  // rules have the same priority. Here the shipping costs change after the buyer has paid.
+  const order = await captureMonduOrder(page);
+  const cut = await blockReturnToShop(page);
+  await goToOrderStep(page, 'oxmondu_invoice');
+  await submitOrder(page);
+  await page.waitForURL('**mondu.ai/**', { timeout: 60_000 });
+  await page.getByRole('button', { name: /zahlen mit|pay with|bestätigen|confirm|submit/i }).first().click({ force: true });
+  await waitForMonduState(page, order.uuid, ['authorized']);
+  await cut.release();
+
+  const standard = sql(`select oxid, oxaddsum from oxdelivery where oxtitle = 'Standard'`).split('\t');
+  sql(`update oxdelivery set oxaddsum = oxaddsum + 10 where oxid = ${quote(standard[0])}`);
+  try {
+    const response = await sendWebhook(page, { topic: 'order/authorized', order_uuid: order.uuid, order_state: 'authorized' });
+    expect(response.status(), await response.text()).toBe(200);
+  } finally {
+    sql(`update oxdelivery set oxaddsum = ${Number(standard[1])} where oxid = ${quote(standard[0])}`);
+  }
+
+  const placed = placedOrder(order.uuid);
+  expect(placed, 'OXID order placed from the webhook').toBeTruthy();
+  const monduOrder = await getMonduOrder(page.request, order.uuid);
+  expect(monduOrder.state).toBe('confirmed');
+  const oxidCents = Math.round(Number(sql(`select oxtotalordersum from oxorder where oxid = ${quote(placed!.id)}`)) * 100);
+  expect(oxidCents).toBe(monduOrder.real_price_cents);
+});
+
+// --- net term settings ---
+
+type Admin = { sid: string; stoken: string };
+
+async function openModuleSettings(page: Page, admin: Admin) {
+  await page.goto(`/admin/index.php?cl=module_config&oxid=oemondu&force_admin_sid=${admin.sid}&stoken=${admin.stoken}&shp=1`);
+  // the setting groups are collapsed
+  for (const group of await page.locator('div.groupExp > div > a.rc').all()) await group.click();
+}
+
+/** Selects the terms in the net term setting of the module settings and saves. */
+async function saveNetTerms(page: Page, admin: Admin, setting: string, terms: string[]) {
+  await openModuleSettings(page, admin);
+  await page.locator(`select[data-mondu-net-terms-for="${setting}"]`).selectOption(terms);
+  await Promise.all([page.waitForNavigation(), page.locator('input.confinput[name="save"]').click()]);
+}
+
+function savedNetTerms(setting: string): string {
+  const yaml = shopExec('cat /var/www/html/var/configuration/shops/1/modules/oemondu.yaml');
+  const match = yaml.match(new RegExp(`${setting}:[\\s\\S]*?value:\\s*'?([^'\\n]*)'?`));
+  return match ? match[1].trim() : '';
+}
+
+test.describe('net term settings', () => {
+  test.describe.configure({ mode: 'serial' });
+  let original = '';
+  test.beforeAll(() => {
+    original = savedNetTerms('oemonduNetTermsInvoice');
+  });
+  test.afterAll(async ({ browser }) => {
+    const page = await browser.newPage();
+    await saveNetTerms(page, await adminLogin(page), 'oemonduNetTermsInvoice', original.split(',').filter(Boolean));
+    await page.close();
+  });
+
+  test('the settings offer the net terms of the Mondu account per payment method', async ({ page, request }) => {
+    const admin = await adminLogin(page);
+    await openModuleSettings(page, admin);
+
+    for (const [setting, method] of [
+      ['oemonduNetTermsInvoice', 'invoice'],
+      ['oemonduNetTermsDirectDebit', 'direct_debit'],
+      ['oemonduNetTermsPayNow', 'pay_now'],
+    ]) {
+      const res = await request.get(
+        `${process.env.E2E_MONDU_API_URL ?? 'https://api.demo.mondu.ai/api/v1'}/payment_terms?source=widget&payment_method=${method}`,
+        { headers: { 'Api-Token': monduApiKey } },
+      );
+      const apiTerms = [...new Set(((await res.json()).payment_terms as { net_term: number }[]).map((t) => String(t.net_term)))];
+      const options = await page.locator(`select[data-mondu-net-terms-for="${setting}"] option`).evaluateAll((o) =>
+        o.map((x) => (x as HTMLOptionElement).value),
+      );
+      for (const term of apiTerms) expect(options, `${setting} offers ${term}`).toContain(term);
+    }
+    await expect(page.locator('select[data-mondu-net-terms-for="oemonduNetTermsInvoice"] option:checked')).toHaveText(['30 Tage', '60 Tage']);
+    await page.screenshot({ path: 'test-results/pt5934-net-term-settings.png', fullPage: true });
+
+    await saveNetTerms(page, admin, 'oemonduNetTermsInvoice', ['14', '60']);
+    expect(savedNetTerms('oemonduNetTermsInvoice')).toBe('14,60');
+  });
+
+  test('a single net term is shown as text and sent with the order', async ({ page }) => {
+    await saveNetTerms(page, await adminLogin(page), 'oemonduNetTermsInvoice', ['60']);
+    await page.context().clearCookies();
+
+    const order = await captureMonduOrder(page);
+    await goToOrderStep(page, 'oxmondu_invoice', {
+      onPayment: async (p) => {
+        const item = p.locator('#payment_oxmondu_invoice').locator('xpath=ancestor::div[contains(@class,"well")][1]');
+        await expect(item.locator('select')).toHaveCount(0);
+        await expect(item).toContainText('60 Tage');
+        await expect(p.locator('input[type="hidden"][name="dynvalue[mondu_net_term_oxmondu_invoice]"]')).toHaveValue('60');
+      },
+    });
+    await submitOrder(page);
+    await confirmHostedCheckout(page);
+    expect((await getMonduOrder(page.request, order.uuid)).authorized_net_term).toBe(60);
+  });
+
+  test('the checkout only offers the net terms of the buyer\'s country', async ({ page }) => {
+    // the sandbox account has 30 and 60 days in Germany, only 30 days in Austria
+    await saveNetTerms(page, await adminLogin(page), 'oemonduNetTermsInvoice', ['30', '60']);
+    await page.context().clearCookies();
+
+    const austria = sql(`select oxid from oxcountry where oxisoalpha2 = 'AT'`);
+    const assigned = sql(
+      `select count(*) from oxobject2payment where oxpaymentid = 'oxmondu_invoice' and oxobjectid = ${quote(austria)} and oxtype = 'oxcountry'`,
+    );
+    if (assigned === '0') {
+      sql(`insert into oxobject2payment (oxid, oxpaymentid, oxobjectid, oxtype) values ('e2e-mondu-invoice-at', 'oxmondu_invoice', ${quote(austria)}, 'oxcountry')`);
+    }
+    try {
+      await goToOrderStep(page, 'oxmondu_invoice', {
+        country: 'Österreich',
+        extra: { oxzip: '1010', oxcity: 'Wien', oxstreet: 'Stephansplatz', oxstreetnr: '1' },
+        onPayment: async (p) => {
+          const item = p.locator('#payment_oxmondu_invoice').locator('xpath=ancestor::div[contains(@class,"well")][1]');
+          await expect(item.locator('select')).toHaveCount(0);
+          await expect(item).toContainText('30 Tage');
+          await expect(item).not.toContainText('60 Tage');
+        },
+      });
+    } finally {
+      sql(`delete from oxobject2payment where oxid = 'e2e-mondu-invoice-at'`);
+    }
+  });
+});
+
+// --- admin ---
+
+test('the admin asks before shipping and resetting the shipping of a Mondu order', async ({ page }) => {
+  const order = await captureMonduOrder(page);
+  await goToOrderStep(page, 'oxmondu_invoice');
+  await submitOrder(page);
+  await confirmHostedCheckout(page);
+  const placed = placedOrder(order.uuid)!;
+  const admin = await adminLogin(page);
+
+  const dialogs: string[] = [];
+  page.on('dialog', (dialog) => {
+    dialogs.push(dialog.message());
+    void dialog.dismiss();
+  });
+
+  // order overview: "Jetzt versenden"
+  await openOrderOverview(page, admin, placed.id);
+  // the form sits in a table, the parser moves the button out of it
+  await page.locator('input[type="submit"][value*="versenden"]').first().click();
+  await page.waitForTimeout(1_000);
+  expect(dialogs.pop()).toContain('Rechnung in Mondu erstellt');
+
+  // order main: "Jetzt versenden" and the payment method is locked
+  await page.goto(`/admin/index.php?cl=order_main&oxid=${placed.id}&force_admin_sid=${admin.sid}&stoken=${admin.stoken}&shp=1`);
+  await expect(page.locator('select[name="setPayment"]')).toBeDisabled();
+  await page.locator('#shippNowButton').click();
+  await page.waitForTimeout(1_000);
+  expect(dialogs.pop()).toContain('Rechnung in Mondu erstellt');
+
+  // dismissed: not shipped, no invoice
+  expect(sql(`select oxsenddate from oxorder where oxid = ${quote(placed.id)}`)).toMatch(/^0000-00-00/);
+  expect(sql(`select count(*) from oemondu_invoices i join oemondu_orders m on m.oxid = i.mondu_order_id where m.order_uuid = ${quote(order.uuid)}`)).toBe('0');
+
+  // shipped: resetting the shipping date asks as well
+  sql(`update oxorder set oxsenddate = now() where oxid = ${quote(placed.id)}`);
+  await page.goto(`/admin/index.php?cl=order_main&oxid=${placed.id}&force_admin_sid=${admin.sid}&stoken=${admin.stoken}&shp=1`);
+  await page.locator('#resetShippingDateButton').click();
+  await page.waitForTimeout(1_000);
+  expect(dialogs.pop()).toContain('storniert');
+  expect(sql(`select oxsenddate from oxorder where oxid = ${quote(placed.id)}`)).not.toMatch(/^0000-00-00/);
+});
+
+test('updating from the previous version: names and texts are replaced, missing methods are added, deactivating works', async ({
+  page,
+}) => {
+  const backup = sql(`select oxid, oxdesc, oxdesc_1, oxlongdesc, oxlongdesc_1 from oxpayments where oxid like 'oxmondu%'`);
+  const assignments = sql(
+    `select oxobjectid, oxtype from oxobject2payment where oxpaymentid = 'oxmondu_invoice' and oxtype <> 'rdfapayment' order by 1, 2`,
+  );
+  const groups = sql(`select oxgroupsid from oxobject2group where oxobjectid = 'oxmondu_invoice' order by 1`);
+
+  // state of 1.0.6: old names, the data privacy notice, no Pay Now
+  const notice = '<p>Hinweise zur Verarbeitung Ihrer personenbezogenen Daten durch die Mondu GmbH finden Sie <a href="https://www.mondu.ai/de/datenschutzgrundverordnung-kaeufer/">hier</a>.</p>';
+  sql(`update oxpayments set oxdesc = 'Mondu | Rechnungskauf - Später per Banküberweisung bezahlen', oxdesc_1 = 'Mondu | Invoice - Pay later by bank transfer', oxlongdesc = ${quote(notice)} where oxid = 'oxmondu_invoice'`);
+  sql(`update oxpayments set oxdesc = 'Meine SEPA-Lastschrift' where oxid = 'oxmondu_direct_debit'`);
+  sql(`delete from oxobject2payment where oxpaymentid = 'oxmondu_pay_now'`);
+  sql(`delete from oxobject2group where oxobjectid = 'oxmondu_pay_now'`);
+  sql(`delete from oxpayments where oxid = 'oxmondu_pay_now'`);
+
+  try {
+    // deactivate and activate in the admin, as the merchant does after the update
+    const admin = await adminLogin(page);
+    const moduleMain = `/admin/index.php?cl=module_main&oxid=oemondu&force_admin_sid=${admin.sid}&stoken=${admin.stoken}&shp=1`;
+    await page.goto(moduleMain);
+    await Promise.all([page.waitForNavigation(), page.locator('#module_deactivate').click()]);
+    await expect(page.locator('body')).not.toContainText(/exception|error|fehler/i);
+    await expect(page.locator('#module_activate')).toBeVisible();
+    await Promise.all([page.waitForNavigation(), page.locator('#module_activate').click()]);
+    await expect(page.locator('body')).not.toContainText(/exception|error|fehler/i);
+    await expect(page.locator('#module_deactivate')).toBeVisible();
+
+    const invoice = sql(`select oxdesc, oxdesc_1, oxlongdesc from oxpayments where oxid = 'oxmondu_invoice'`).split('\t');
+    expect(invoice[0]).toBe('Rechnungskauf');
+    expect(invoice[1]).toBe('Invoice');
+    expect(invoice[2] ?? '').not.toContain('datenschutzgrundverordnung');
+    // a name the merchant chose stays
+    expect(sql(`select oxdesc from oxpayments where oxid = 'oxmondu_direct_debit'`)).toBe('Meine SEPA-Lastschrift');
+
+    expect(sql(`select oxdesc from oxpayments where oxid = 'oxmondu_pay_now'`)).toBe('Echtzeitüberweisung');
+    expect(
+      sql(`select oxobjectid, oxtype from oxobject2payment where oxpaymentid = 'oxmondu_pay_now' and oxtype <> 'rdfapayment' order by 1, 2`),
+    ).toBe(assignments);
+    expect(sql(`select oxgroupsid from oxobject2group where oxobjectid = 'oxmondu_pay_now' order by 1`)).toBe(groups);
+  } finally {
+    for (const line of backup.split('\n')) {
+      const [id, desc, desc1, long, long1] = line.split('\t');
+      sql(
+        `update oxpayments set oxdesc = ${quote(desc)}, oxdesc_1 = ${quote(desc1)}, oxlongdesc = ${quote(long ?? '')}, oxlongdesc_1 = ${quote(long1 ?? '')} where oxid = ${quote(id)}`,
+      );
+    }
+  }
+});

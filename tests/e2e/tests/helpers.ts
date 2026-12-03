@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { APIRequestContext, expect, Page } from '@playwright/test';
 
@@ -23,6 +24,8 @@ type OrderStepOptions = {
   onBasket?: (page: Page) => Promise<void>;
   // runs on the payment step, after the payment method is selected
   onPayment?: (page: Page) => Promise<void>;
+  // billing country (label of the country select), Deutschland by default
+  country?: string;
 };
 
 export async function goToOrderStep(page: Page, paymentId: string, options: OrderStepOptions = {}) {
@@ -44,7 +47,7 @@ export async function goToOrderStep(page: Page, paymentId: string, options: Orde
     await page.fill(`[name="invadr[oxuser__${field}]"]`, value);
   }
   // the country select is wrapped by bootstrap-select, set the native value
-  await page.selectOption('#invCountrySelect', { label: 'Deutschland' });
+  await page.selectOption('#invCountrySelect', { label: options.country ?? 'Deutschland' });
   await page.click('#userFormSubmit');
   await page.waitForURL(/cl=payment/);
 
@@ -172,4 +175,89 @@ export async function openOrderOverview(page: Page, admin: { sid: string; stoken
 export async function shipOrderInAdmin(page: Page, admin: { sid: string; stoken: string }, orderId: string) {
   await openOrderOverview(page, admin, orderId);
   await Promise.all([page.waitForNavigation(), page.evaluate(() => (document.getElementById('sendorder') as HTMLFormElement).submit())]);
+}
+
+// --- Pay Now: open banking with the sandbox mock bank ---
+
+/**
+ * Pays a Pay Now order on the hosted checkout with the "Mock Redirect Bank" of the Mondu sandbox. Returns when
+ * Mondu has authorized the order; the buyer is then sent back to the shop.
+ */
+export async function payWithMockBank(page: Page) {
+  await page.waitForURL('**mondu.ai/**', { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Bank auswählen' }).first().click();
+  await page.getByPlaceholder('Hier nach Bank suchen').fill('Mock');
+  await page.getByText('Mock Redirect Bank').click();
+  await page.getByPlaceholder(/^z\.B\. DE/).fill('DE69500105174563841872');
+  await page.waitForTimeout(1_500);
+  await page.getByRole('button', { name: 'Weiter' }).last().click({ force: true });
+  const pay = page.getByRole('button', { name: /Zahlen mit/ }).first();
+  await expect(page.getByRole('button', { name: 'Bearbeiten' })).toBeVisible({ timeout: 30_000 });
+  await pay.click({ force: true });
+}
+
+// --- webhooks ---
+
+export function webhookSecret(): string {
+  if (process.env.E2E_WEBHOOK_SECRET) return process.env.E2E_WEBHOOK_SECRET;
+  const yaml = shopExec('cat /var/www/html/var/configuration/shops/1/modules/oemondu.yaml');
+  const match = yaml.match(/oemonduWebhookSecret:[\s\S]*?value:\s*'?([^'\n]+)'?/);
+  return match ? match[1].trim() : '';
+}
+
+/** Runs a shell command in the shop container. */
+export function shopExec(command: string): string {
+  const container = process.env.E2E_SHOP_CONTAINER ?? 'shop-oxid7';
+  return execFileSync('docker', ['exec', container, 'sh', '-c', command]).toString();
+}
+
+export async function sendWebhook(page: Page, payload: Record<string, unknown>) {
+  const body = JSON.stringify(payload);
+  const signature = createHmac('sha256', webhookSecret()).update(body).digest('hex');
+  return page.request.post('/index.php?cl=oemonduwebhooks', {
+    data: body,
+    headers: { 'Content-Type': 'application/json', 'X-Mondu-Signature': signature },
+  });
+}
+
+/** OXID order placed for the Mondu order, null when there is none. */
+export function placedOrder(uuid: string): { id: string; number: string; folder: string; transStatus: string } | null {
+  const row = sql(
+    `select o.oxid, o.oxordernr, o.oxfolder, o.oxtransstatus from oemondu_orders m join oxorder o on o.oxid = m.oxid_order_id where m.order_uuid = ${quote(uuid)}`,
+  );
+  if (!row) return null;
+  const [id, number, folder, transStatus] = row.split('\t');
+  return { id, number, folder, transStatus };
+}
+
+export async function waitForMonduState(page: Page, uuid: string, states: string[]) {
+  await expect
+    .poll(async () => (await getMonduOrder(page.request, uuid)).state, { timeout: 60_000, intervals: [2_000] })
+    .toMatch(new RegExp(`^(${states.join('|')})$`));
+}
+
+/**
+ * The buyer "closes the tab": the way back to the shop after the hosted checkout is cut. Blocked in the browser
+ * (Chromium), which also catches the return at the end of a redirect chain (the open banking flow of Pay Now),
+ * where page.route() does not see it. The cut return URL is kept in `returnUrl`; `release()` removes the block.
+ */
+export async function blockReturnToShop(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  const state = { blocked: false, returnUrl: '', release: async () => {} };
+  let active = true;
+  cdp.on('Fetch.requestPaused', (event: { requestId: string; request: { url: string } }) => {
+    if (active && event.request.url.includes('fnc=execute')) {
+      state.blocked = true;
+      state.returnUrl ||= event.request.url;
+      void cdp.send('Fetch.failRequest', { requestId: event.requestId, errorReason: 'BlockedByClient' }).catch(() => {});
+      return;
+    }
+    void cdp.send('Fetch.continueRequest', { requestId: event.requestId }).catch(() => {});
+  });
+  await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*fnc=execute*', requestStage: 'Request' }] });
+  state.release = async () => {
+    active = false;
+    await cdp.send('Fetch.disable').catch(() => {});
+  };
+  return state;
 }

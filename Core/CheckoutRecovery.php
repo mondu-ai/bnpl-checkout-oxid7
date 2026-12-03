@@ -73,13 +73,19 @@ class CheckoutRecovery
 
         $this->restoreSession($checkout, $user);
         $basket->setBasketUser($user);
-        $basket->calculateBasket(true);
 
-        // the same check as when the buyer comes back: the order is not placed with another amount
+        // The stored basket is the one the buyer confirmed, with the totals the Mondu order was created with.
+        // It is placed as it is: calculating it again here can come out different, e.g. when two shipping rules
+        // have the same priority OXID can pick the other one. Only a basket that does not match the Mondu order
+        // any more is calculated again.
         $mapper = oxNew(MonduOrderMapper::class);
         $mapper->setBasket($basket);
         $basketCents = $mapper->getBasketGrossAmountCents();
         $monduCents = (int) ($monduOrder['real_price_cents'] ?? $basketCents);
+        if ($basketCents !== $monduCents) {
+            $basket->calculateBasket(true);
+            $basketCents = $mapper->getBasketGrossAmountCents();
+        }
         if ($basketCents !== $monduCents) {
             $this->logger->error(
                 "MonduCheckoutRecovery [recover]: basket of {$orderUuid} has {$basketCents} cents, the Mondu order {$monduCents}, not placed"

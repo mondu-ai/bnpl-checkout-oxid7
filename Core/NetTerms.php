@@ -10,8 +10,9 @@ use OxidEsales\MonduPayment\Settings\Service\ModuleSettingsServiceInterface;
 /**
  * Net terms (days until the invoice is due) the buyer can choose in the checkout.
  *
- * The merchant enables terms per payment method in the module settings. The list is narrowed to the terms
- * Mondu has for the buyer's country. With several terms the buyer picks one; a single term is shown as text.
+ * The merchant enables terms per payment method in the module settings, chosen from the terms of the Mondu account
+ * for the method (GET /payment_terms). The list is narrowed to the terms Mondu has for the method and the buyer's
+ * country. With several terms the buyer picks one; a single term is shown as text.
  */
 class NetTerms
 {
@@ -25,8 +26,8 @@ class NetTerms
     /** Field of the payment form and key in the session dynvalues, followed by the payment id. */
     public const FORM_FIELD_PREFIX = 'mondu_net_term_';
 
-    /** Terms Mondu knows. */
-    protected const VALID_TERMS = [3, 7, 14, 15, 30, 45, 60, 90];
+    /** Longest term accepted from the setting, in days. */
+    protected const MAX_TERM = 365;
 
     protected const SESSION_ACCOUNT_TERMS = 'mondu_account_net_terms';
     protected const ACCOUNT_TERMS_MAX_AGE = 300;
@@ -44,7 +45,7 @@ class NetTerms
             return $configured;
         }
 
-        $accountTerms = $this->getAccountTerms();
+        $accountTerms = $this->getAccountTerms($monduMethod);
         if ($accountTerms === null || !isset($accountTerms[$countryCode])) {
             // Mondu did not answer, or has no terms for the country: the merchant setting decides
             return $configured;
@@ -91,26 +92,46 @@ class NetTerms
         $raw = ContainerFacade::get(ModuleSettingsServiceInterface::class)->getNetTerms($setting);
 
         $terms = array_map('intval', preg_split('/[^0-9]+/', $raw, -1, PREG_SPLIT_NO_EMPTY));
-        $terms = array_values(array_unique(array_intersect($terms, self::VALID_TERMS)));
+        $terms = array_values(array_unique(array_filter($terms, fn (int $term) => $term > 0 && $term <= self::MAX_TERM)));
         sort($terms);
 
         return $terms;
     }
 
     /**
-     * Terms of the merchant account per country, cached in the session for a few minutes.
+     * Terms the merchant account has for the payment method in any country, ascending, for the module settings.
+     * Null when Mondu does not answer (no or a wrong API key).
+     *
+     * @return int[]|null
+     */
+    public function getAccountTermOptions(string $monduMethod): ?array
+    {
+        $accountTerms = $this->getAccountTerms($monduMethod, false);
+        if ($accountTerms === null) {
+            return null;
+        }
+
+        $terms = $accountTerms ? array_values(array_unique(array_merge(...array_values($accountTerms)))) : [];
+        sort($terms);
+
+        return $terms;
+    }
+
+    /**
+     * Terms of the merchant account for the payment method per country, cached in the session for a few minutes.
      *
      * @return array<string, int[]>|null
      */
-    protected function getAccountTerms(): ?array
+    protected function getAccountTerms(string $monduMethod, bool $useCache = true): ?array
     {
         $session = Registry::getSession();
-        $cached = $session->getVariable(self::SESSION_ACCOUNT_TERMS);
+        $cacheKey = self::SESSION_ACCOUNT_TERMS . '_' . $monduMethod;
+        $cached = $useCache ? $session->getVariable($cacheKey) : null;
         if (is_array($cached) && ($cached['time'] ?? 0) > time() - self::ACCOUNT_TERMS_MAX_AGE) {
             return $cached['terms'];
         }
 
-        $rows = oxNew(MonduClient::class)->getPaymentTerms();
+        $rows = oxNew(MonduClient::class)->getPaymentTerms($monduMethod);
         $terms = null;
         if ($rows !== null) {
             $terms = [];
@@ -122,7 +143,9 @@ class NetTerms
             $terms = array_map(fn ($list) => array_values(array_unique($list)), $terms);
         }
 
-        $session->setVariable(self::SESSION_ACCOUNT_TERMS, ['time' => time(), 'terms' => $terms]);
+        if ($useCache) {
+            $session->setVariable($cacheKey, ['time' => time(), 'terms' => $terms]);
+        }
 
         return $terms;
     }
