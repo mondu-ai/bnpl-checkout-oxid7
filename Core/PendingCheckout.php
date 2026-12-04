@@ -159,15 +159,16 @@ class PendingCheckout
     }
 
     /**
-     * Starts a new order id for the session when the current one belongs to a placed order. This happens when
-     * the webhook placed the order (see CheckoutRecovery) and the buyer orders again in the same session: OXID
-     * would take the new order for the placed one.
+     * Starts a new order id for the session when the current one belongs to an order placed for a Mondu order.
+     * This happens when the webhook placed the order (see CheckoutRecovery) and the buyer orders again in the
+     * same session: OXID would take the new order for the placed one. Orders of other payment modules are left
+     * alone, e.g. PayPal keeps its temporary order under the session's order id on purpose.
      */
     public static function renewUsedChallenge(): void
     {
         $session = Registry::getSession();
         $challenge = $session->getVariable('sess_challenge');
-        if ($challenge && DatabaseProvider::getDb()->getOne('SELECT 1 FROM `oxorder` WHERE `OXID` = ?', [$challenge])) {
+        if ($challenge && DatabaseProvider::getDb()->getOne('SELECT 1 FROM `oemondu_orders` WHERE `OXID_ORDER_ID` = ?', [$challenge])) {
             $session->setVariable('sess_challenge', Registry::getUtilsObject()->generateUID());
         }
     }

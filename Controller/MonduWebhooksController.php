@@ -11,6 +11,12 @@ use OxidEsales\MonduPayment\Core\Utils\MonduHelper;
 
 class MonduWebhooksController extends \OxidEsales\Eshop\Application\Controller\FrontendController
 {
+    /**
+     * The webhook needs no storefront components. Loading them would e.g. start an empty basket reservation
+     * before CheckoutRecovery restores the buyer's one.
+     */
+    protected $_blLoadComponents = false;
+
     private $_webhookHandler;
     private $_config;
     private $_logger;

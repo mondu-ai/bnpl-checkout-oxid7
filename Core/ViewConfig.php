@@ -94,4 +94,24 @@ class ViewConfig extends ViewConfig_parent
 	{
 		return MonduHelper::isMonduPayment($paymentId);
 	}
+
+	/** @var bool|null whether the decline notice is shown on this page */
+	protected $_monduDeclinedNotice = null;
+
+	/**
+	 * True on the first Mondu payment method after Mondu declined the order, so the payment page shows the
+	 * notice once. The flag is cleared, the notice is not shown again on the next page.
+	 */
+	public function getMonduDeclinedNotice(): bool
+	{
+		if ($this->_monduDeclinedNotice !== null) {
+			return false;
+		}
+
+		$session = Registry::getSession();
+		$this->_monduDeclinedNotice = (bool) $session->getVariable(\OxidEsales\MonduPayment\Controller\DeclinedController::SESSION_DECLINED);
+		$session->deleteVariable(\OxidEsales\MonduPayment\Controller\DeclinedController::SESSION_DECLINED);
+
+		return $this->_monduDeclinedNotice;
+	}
 }

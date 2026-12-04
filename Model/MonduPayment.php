@@ -96,16 +96,22 @@ class MonduPayment extends MonduPayment_parent
      */
     public static function removePreviousNotice(string $description): string
     {
+        $withoutNotice = $description;
         foreach (self::PREVIOUS_DEFAULTS['description_markers'] as $marker) {
-            $description = preg_replace(
+            $withoutNotice = preg_replace(
                 '~[^.<>]*<a\\b[^>]*' . preg_quote($marker, '~') . '[^>]*>.*?</a>\\.?~is',
                 '',
-                $description
+                $withoutNotice
             );
         }
 
+        if ($withoutNotice === $description) {
+            // no notice, the description stays as it is
+            return $description;
+        }
+
         // the paragraph the notice was in, when the editor wrapped it
-        return trim(preg_replace('~<p>\\s*</p>~i', '', $description));
+        return trim(preg_replace('~<p>\\s*</p>~i', '', $withoutNotice));
     }
 
     public static function getMonduPaymentMethodFromPaymentId($paymentId)

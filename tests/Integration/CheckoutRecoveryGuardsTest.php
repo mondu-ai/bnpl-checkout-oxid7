@@ -5,6 +5,8 @@ namespace OxidEsales\MonduPayment\Tests\Integration;
 use OxidEsales\Eshop\Application\Model\Basket;
 use OxidEsales\Eshop\Core\DatabaseProvider;
 use OxidEsales\Eshop\Core\Registry;
+use OxidEsales\Eshop\Application\Model\User;
+use OxidEsales\MonduPayment\Controller\MonduWebhooksController;
 use OxidEsales\MonduPayment\Core\CheckoutRecovery;
 use OxidEsales\MonduPayment\Core\NetTerms;
 use OxidEsales\MonduPayment\Core\PendingCheckout;
@@ -55,6 +57,16 @@ class CheckoutRecoveryGuardsTest extends TestCase
 
         $session = Registry::getSession();
         $session->setVariable('sess_challenge', $orderId);
+
+        // an order of another payment module (e.g. PayPal's temporary order) keeps its id
+        PendingCheckout::renewUsedChallenge();
+        $this->assertSame($orderId, $session->getVariable('sess_challenge'));
+
+        $db->execute(
+            "insert into oemondu_orders (oxid, oxid_order_id, order_uuid, order_state) values (?, ?, ?, 'confirmed')",
+            [md5($orderId), $orderId, 'challenge-' . substr($orderId, 0, 20)]
+        );
+        $this->cleanup[] = fn () => $db->execute('delete from oemondu_orders where oxid_order_id = ?', [$orderId]);
         PendingCheckout::renewUsedChallenge();
         $renewed = $session->getVariable('sess_challenge');
         $this->assertNotEmpty($renewed);
@@ -63,6 +75,38 @@ class CheckoutRecoveryGuardsTest extends TestCase
         // an unused id stays
         PendingCheckout::renewUsedChallenge();
         $this->assertSame($renewed, $session->getVariable('sess_challenge'));
+    }
+
+    public function testWebhookReadsTheBuyersBasketReservation(): void
+    {
+        $config = Registry::getConfig();
+        $enabled = $config->getConfigParam('blPsBasketReservationEnabled');
+        $config->setConfigParam('blPsBasketReservationEnabled', true);
+        $session = Registry::getSession();
+        $session->deleteVariable('basketReservationToken');
+        $this->cleanup[] = function () use ($config, $enabled, $session) {
+            $config->setConfigParam('blPsBasketReservationEnabled', $enabled);
+            $session->deleteVariable('basketReservationToken');
+        };
+
+        // the webhook loads no storefront components, so no basket reservation is started before the restore
+        $controller = oxNew(MonduWebhooksController::class);
+        $controller->init();
+        $this->assertNull($session->getVariable('basketReservationToken'));
+
+        // a reservation loaded anyway is dropped by the restore
+        $early = $session->getBasketReservations();
+        $early->getReservations();
+        $restore = new \ReflectionMethod(CheckoutRecovery::class, 'restoreSession');
+        $restore->setAccessible(true);
+        $restore->invoke(oxNew(CheckoutRecovery::class), [
+            'language' => 0,
+            'session' => ['basketReservationToken' => 'buyer-reservation-token'],
+            'delivery_address_md5' => '',
+        ], oxNew(User::class));
+
+        $this->assertNotSame($early, $session->getBasketReservations());
+        $this->assertSame('buyer-reservation-token', $session->getVariable('basketReservationToken'));
     }
 
     public function testMissingTableIsCreatedOnSave(): void
@@ -161,5 +205,8 @@ class CheckoutRecoveryGuardsTest extends TestCase
         );
         $this->assertSame('Kauf auf Rechnung. Danke!', MonduPayment::removePreviousNotice("Kauf auf Rechnung. {$notice} Danke!"));
         $this->assertSame('Eigener Text', MonduPayment::removePreviousNotice('Eigener Text'));
+        // without the notice nothing is trimmed or dropped, so the description is not saved again
+        $unchanged = "<p>Eigener Text</p><p> </p>\n";
+        $this->assertSame($unchanged, MonduPayment::removePreviousNotice($unchanged));
     }
 }

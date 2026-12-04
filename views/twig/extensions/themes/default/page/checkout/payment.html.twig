@@ -2,6 +2,12 @@
 
 {% block select_payment %}
     {% if oViewConf.isMonduPayment(sPaymentID) %}
+        {% if oViewConf.getMonduDeclinedNotice() %}
+            <p class="monduDeclinedNotice" role="status"
+               style="margin: 0 0 10px; padding: 6px 10px; border: 1px solid rgba(128, 128, 128, 0.35); border-radius: 3px; color: inherit; opacity: 0.8; font-size: 0.9em">
+                {{ translate({ ident: "MONDU_ORDER_DECLINED" }) }}
+            </p>
+        {% endif %}
         <div class="well well-sm">
             <dl>
                 <dt>

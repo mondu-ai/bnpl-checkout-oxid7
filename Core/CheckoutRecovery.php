@@ -125,6 +125,12 @@ class CheckoutRecovery
         }
         $session->setUser($user);
 
+        // a basket reservation loaded before the restore belongs to a new, empty token: drop it so that the
+        // buyer's reservation (basketReservationToken) is read
+        (function () {
+            $this->_oBasketReservations = null;
+        })->call($session);
+
         // checked by Order::validateDeliveryAddress(), the buyer's browser sends it with the order form
         $_GET['sDeliveryAddressMD5'] = $checkout['delivery_address_md5'];
         $_POST['sDeliveryAddressMD5'] = $checkout['delivery_address_md5'];

@@ -21,5 +21,6 @@ $aLang = [
     'MONDU_B2B_NOTICE' => 'Mondu ist ein B2B Zahlungsanbieter. Nur für gewerbliche Kunden verfügbar.',
     'MONDU_BASKET_CHANGED' => 'Der Gesamtbetrag Ihrer Bestellung hat sich geändert. Bitte prüfen Sie die Bestellung und bestätigen Sie sie erneut.',
     'MONDU_NET_TERM' => 'Zahlungsziel',
-    'MONDU_NET_TERM_DAYS' => '%s Tage'
+    'MONDU_NET_TERM_DAYS' => '%s Tage',
+    'MONDU_ORDER_DECLINED' => 'Die Zahlung mit Mondu ist leider nicht möglich. Bitte wählen Sie eine andere Zahlungsart.'
 ];

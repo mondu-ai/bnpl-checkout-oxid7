@@ -66,3 +66,25 @@ test('Mondu order with a VAT ID from the checkout goes through', async ({ page }
 
   await page.waitForURL(/cl=thankyou/, { timeout: 90_000 });
 });
+
+test('a declined Mondu order shows a short translated notice above the Mondu methods', async ({ page }) => {
+  await goToOrderStep(page, 'oxmondu_invoice');
+
+  // Mondu sends the buyer back to declined_url
+  await page.goto('/index.php?cl=oemondudeclined');
+  await page.waitForURL(/cl=payment/);
+
+  const notice = page.locator('.monduDeclinedNotice');
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toHaveText('Die Zahlung mit Mondu ist leider nicht möglich. Bitte wählen Sie eine andere Zahlungsart.');
+  // a notice above the Mondu methods, not the red error banner
+  await expect(page.locator('.alert-danger')).toHaveCount(0);
+  await expect(page.getByText('Mondu: Order has been declined')).toHaveCount(0);
+  await page.locator('#payment').screenshot({ path: 'test-results/pt5934-declined-notice.png' }).catch(() =>
+    page.screenshot({ path: 'test-results/pt5934-declined-notice.png', fullPage: true })
+  );
+
+  // shown once
+  await page.reload();
+  await expect(page.locator('.monduDeclinedNotice')).toHaveCount(0);
+});
