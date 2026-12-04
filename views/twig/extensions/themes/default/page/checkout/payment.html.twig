@@ -4,7 +4,7 @@
     {% if oViewConf.isMonduPayment(sPaymentID) %}
         {% if oViewConf.getMonduDeclinedNotice() %}
             <p class="monduDeclinedNotice" role="status"
-               style="margin: 0 0 10px; padding: 6px 10px; border: 1px solid rgba(128, 128, 128, 0.35); border-radius: 3px; color: inherit; opacity: 0.8; font-size: 0.9em">
+               style="margin: 0 0 12px; padding: 10px 14px; background: #fff8e1; border: 1px solid #f3d27a; border-left: 4px solid #e0a800; border-radius: 3px; color: #5c4a00">
                 {{ translate({ ident: "MONDU_ORDER_DECLINED" }) }}
             </p>
         {% endif %}
