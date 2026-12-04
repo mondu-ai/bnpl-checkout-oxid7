@@ -1,0 +1,37 @@
+{# Asks before shipping (creates the Mondu invoice) and before resetting the shipping date (cancels it). #}
+<script>
+    (function () {
+        var shipText = {{ translate({ ident: "MONDU_WILL_CREATE_INVOICE" })|json_encode|raw }};
+        var resetText = {{ translate({ ident: "MONDU_WILL_CANCEL_INVOICE" })|json_encode|raw }};
+
+        function ask(text, event) {
+            if (!window.confirm(text)) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            }
+        }
+
+        {% if shipFormId is defined %}
+        document.addEventListener('submit', function (event) {
+            if (event.target.id === '{{ shipFormId }}') { ask(shipText, event); }
+            if (event.target.id === '{{ resetFormId }}') { ask(resetText, event); }
+        }, true);
+        {% endif %}
+
+        {% if shipButtonId is defined %}
+        // the buttons submit their form from an inline onclick, the capture listener runs before it
+        document.addEventListener('click', function (event) {
+            if (event.target.id === '{{ shipButtonId }}') { ask(shipText, event); }
+            if (event.target.id === '{{ resetButtonId }}') { ask(resetText, event); }
+        }, true);
+        {% endif %}
+
+        {% if lockPaymentSelect is defined and lockPaymentSelect %}
+        // the payment method of a Mondu order can't be changed
+        document.addEventListener('DOMContentLoaded', function () {
+            var select = document.querySelector('select[name="setPayment"]');
+            if (select) { select.disabled = true; }
+        });
+        {% endif %}
+    })();
+</script>

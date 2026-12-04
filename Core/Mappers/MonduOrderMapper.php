@@ -4,6 +4,7 @@ namespace OxidEsales\MonduPayment\Core\Mappers;
 
 use OxidEsales\Eshop\Core\Registry;
 use OxidEsales\EshopCommunity\Internal\Container\ContainerFactory;
+use OxidEsales\MonduPayment\Core\NetTerms;
 use OxidEsales\MonduPayment\Core\Utils\MonduHelper;
 use OxidEsales\MonduPayment\Services\BuyerFeeCentsServiceInterface;
 
@@ -59,12 +60,7 @@ class MonduOrderMapper
         $amounts = $this->getBasketAmounts($basket, $lineItems);
         $shopUrl = Registry::getConfig()->getCurrentShopUrl();
 
-        $oDelAdressMD5 = $this->getBasketUser()->getEncodedDeliveryAddress();
-        if (Registry::getSession()->getVariable('deladrid')) {
-            $oDelAdress = oxNew(\OxidEsales\Eshop\Application\Model\Address::class);
-            $oDelAdress->load(Registry::getSession()->getVariable('deladrid'));
-            $oDelAdressMD5 .= $oDelAdress->getEncodedDeliveryAddress();
-        }
+        $oDelAdressMD5 = $this->getDeliveryAddressMd5();
 
         $externalReferenceId = uniqid('M_OX_');
         $data = [
@@ -88,7 +84,39 @@ class MonduOrderMapper
             ]]
         ];
 
+        $netTerm = $this->getNetTerm($paymentMethod, $data['billing_address']['country_code'] ?? null);
+        if ($netTerm) {
+            $data['net_term'] = $netTerm;
+        }
+
         return MonduHelper::removeEmptyElementsFromArray($data);
+    }
+
+    /**
+     * Checksum of the billing and delivery address that OXID checks when the order is placed
+     * (Order::validateDeliveryAddress()).
+     */
+    public function getDeliveryAddressMd5(): string
+    {
+        $md5 = $this->getBasketUser()->getEncodedDeliveryAddress();
+        if (Registry::getSession()->getVariable('deladrid')) {
+            $address = oxNew(\OxidEsales\Eshop\Application\Model\Address::class);
+            $address->load(Registry::getSession()->getVariable('deladrid'));
+            $md5 .= $address->getEncodedDeliveryAddress();
+        }
+
+        return $md5;
+    }
+
+    /**
+     * Net term the buyer chose for the payment method, null when the method has no terms enabled.
+     */
+    protected function getNetTerm($paymentMethod, ?string $countryCode): ?int
+    {
+        $paymentId = (string) Registry::getSession()->getVariable('paymentid');
+        $netTerms = oxNew(NetTerms::class);
+
+        return $netTerms->pickTerm((string) $paymentMethod, $countryCode, $netTerms->getRequestedTerm($paymentId));
     }
 
     /**

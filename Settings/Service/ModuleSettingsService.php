@@ -29,4 +29,9 @@ class ModuleSettingsService implements ModuleSettingsServiceInterface
     {
         return (string)$this->moduleSettingService->getString('oemonduApiKey', self::MODULE_ID);
     }
+
+    public function getNetTerms(string $settingName): string
+    {
+        return (string)$this->moduleSettingService->getString($settingName, self::MODULE_ID);
+    }
 }

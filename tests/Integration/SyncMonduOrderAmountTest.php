@@ -2,14 +2,14 @@
 
 namespace OxidEsales\MonduPayment\Tests\Integration;
 
-use OxidEsales\Eshop\Application\Controller\OrderController;
+use OxidEsales\MonduPayment\Core\MonduOrderPlacement;
 use OxidEsales\Eshop\Application\Model\Order;
 use OxidEsales\Eshop\Core\DatabaseProvider;
 use OxidEsales\MonduPayment\Core\Http\MonduClient;
 use PHPUnit\Framework\TestCase;
 
 /**
- * OrderController::syncMonduOrderAmount() and cancelUnplacedMonduOrder() after the buyer comes back from the
+ * MonduOrderPlacement::syncMonduOrderAmount() and cancelUnplacedMonduOrder() after the buyer comes back from the
  * hosted checkout, with a Mondu client that answers like the API would. The Mondu sandbox accepts every
  * adjustment, so the declined case can only be tested this way.
  *
@@ -172,10 +172,8 @@ class SyncMonduOrderAmountTest extends TestCase
 
     private function callController(MonduClient $client, string $method, ...$arguments): void
     {
-        $controller = oxNew(OrderController::class);
-        $class = new \ReflectionClass(\OxidEsales\MonduPayment\Controller\OrderController::class);
-        $class->getProperty('_client')->setValue($controller, $client);
-        $class->getMethod($method)->invoke($controller, ...$arguments);
+        $placement = oxNew(MonduOrderPlacement::class)->setClient($client);
+        (new \ReflectionClass(MonduOrderPlacement::class))->getMethod($method)->invoke($placement, ...$arguments);
     }
 
     private function folder(): string

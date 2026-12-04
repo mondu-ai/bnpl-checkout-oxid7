@@ -21,6 +21,10 @@ class OrderArticle extends OrderArticle_parent
 
     public function updateOrder()
     {
+        if ($this->isPayNowBlocked()) {
+            return;
+        }
+
         if ($this->isMonduPayment()) {
             $oldOrder = $this->_oOrder;
             $oldDelSetId = $oldOrder->getDelSet()->getId();
@@ -40,6 +44,10 @@ class OrderArticle extends OrderArticle_parent
 
     public function addThisArticle()
     {
+        if ($this->isPayNowBlocked()) {
+            return;
+        }
+
         if ($this->isMonduPayment()) {
             $oldOrder = $this->_oOrder;
             $oldDelSetId = $oldOrder->getDelSet()->getId();
@@ -59,6 +67,10 @@ class OrderArticle extends OrderArticle_parent
 
     public function deleteThisArticle()
     {
+        if ($this->isPayNowBlocked()) {
+            return;
+        }
+
         if ($this->isMonduPayment()) {
             $oldOrder = $this->_oOrder;
             $oldDelSetId = $oldOrder->getDelSet()->getId();
@@ -78,6 +90,10 @@ class OrderArticle extends OrderArticle_parent
 
     public function storno()
     {
+        if ($this->isPayNowBlocked()) {
+            return;
+        }
+
         if ($this->isMonduPayment()) {
             $oldOrder = $this->_oOrder;
             $oldDelSetId = $oldOrder->getDelSet()->getId();
@@ -93,6 +109,19 @@ class OrderArticle extends OrderArticle_parent
         }
 
         parent::storno();
+    }
+
+    /**
+     * The articles of a Pay Now order are not changed: the buyer has paid the order already.
+     */
+    protected function isPayNowBlocked(): bool
+    {
+        if (!MonduHelper::isPayNowOrder($this->_oOrder)) {
+            return false;
+        }
+
+        MonduHelper::showErrorMessage('MONDU_PAY_NOW_ADJUST_ERROR');
+        return true;
     }
 
     public function isMonduPayment()

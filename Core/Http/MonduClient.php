@@ -76,6 +76,20 @@ class MonduClient
         return $paymentMethods['payment_methods'] ?? null;
     }
 
+    /**
+     * Net terms of the merchant account, one row per country: [['net_term' => 30, 'country_code' => 'DE'], ...]
+     */
+    /**
+     * Net terms of the merchant account per country. Scoped to the storefront checkout (the hosted checkout is
+     * looked up as a widget order) and, when given, to one payment method: the terms differ per method.
+     */
+    public function getPaymentTerms(?string $paymentMethod = null): ?array
+    {
+        $query = http_build_query(array_filter(['source' => 'widget', 'payment_method' => $paymentMethod]));
+        $response = $this->sendRequest('GET', 'payment_terms?' . $query, [], false);
+        return isset($response['payment_terms']) && is_array($response['payment_terms']) ? $response['payment_terms'] : null;
+    }
+
     public function cancelOrder($orderUuid)
     {
         $order = $this->sendRequest('POST', 'orders/' . $orderUuid . '/cancel');

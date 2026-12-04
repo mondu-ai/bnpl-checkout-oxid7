@@ -32,6 +32,14 @@ class MonduOrder extends BaseModel
         }
     }
 
+    public function updateAuthorizedNetTerm(int $netTerm)
+    {
+        if ($this->exists()) {
+            $this->oemondu_orders__authorized_net_term = new \OxidEsales\Eshop\Core\Field($netTerm);
+            $this->save();
+        }
+    }
+
     public function loadByOrderUuid($orderUuid)
     {
         $query = $this->buildSelectString(array('order_uuid' => $orderUuid));
@@ -46,7 +54,7 @@ class MonduOrder extends BaseModel
             'oemondu_orders__oxid_order_id'  => $this->_oOxidOrder->getId(),
             'oemondu_orders__order_uuid'  => $order['uuid'],
             'oemondu_orders__order_state'  => $order['state'],
-            'oemondu_orders__authorized_net_term' => $order['authorized_net_term']
+            'oemondu_orders__authorized_net_term' => $order['authorized_net_term'] ?? null
         );
     }
 }

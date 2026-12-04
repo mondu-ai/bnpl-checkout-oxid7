@@ -6,6 +6,7 @@ use OxidEsales\Eshop\Core\Field;
 use OxidEsales\Eshop\Core\Registry;
 use OxidEsales\Eshop\Core\DatabaseProvider;
 use OxidEsales\Eshop\Application\Model\Payment;
+use OxidEsales\MonduPayment\Core\PendingCheckout;
 use OxidEsales\MonduPayment\Model\MonduPayment;
 
 class Events
@@ -46,31 +47,100 @@ class Events
 
     protected static function addPaymentMethods()
     {
-        $payment = oxNew(Payment::class);
         $language = Registry::getLang();
         $languages = $language->getLanguageIds();
 
         foreach (MonduPayment::MONDU_PAYMENT_METHODS as $paymentMethod) {
-            if (!$payment->load($paymentMethod['payment_id'])) {
-                $payment->setId($paymentMethod['payment_id']);
-                $payment->oxpayments__oxactive = new Field(1);
-                $payment->oxpayments__oxaddsum = new Field(0);
-                $payment->oxpayments__oxaddsumtype = new Field('abs');
-                $payment->oxpayments__oxfromboni = new Field(0);
-                $payment->oxpayments__oxfromamount = new Field(0);
-                $payment->oxpayments__oxtoamount = new Field(10000);
+            $payment = oxNew(Payment::class);
+            if ($payment->load($paymentMethod['payment_id'])) {
+                continue;
+            }
 
-                foreach ($paymentMethod['translations'] as $languageAbbreviation => $translation) {
-                    $languageId = array_search($languageAbbreviation, $languages);
-                    if ($languageId !== false) {
-                        $payment->setLanguage($languageId);
-                        $payment->oxpayments__oxdesc = new Field($translation['name']);
-                        $payment->oxpayments__oxlongdesc = new Field($translation['description']);
-                        $payment->save();
-                    }
+            $payment->setId($paymentMethod['payment_id']);
+            $payment->oxpayments__oxactive = new Field(1);
+            $payment->oxpayments__oxaddsum = new Field(0);
+            $payment->oxpayments__oxaddsumtype = new Field('abs');
+            $payment->oxpayments__oxfromboni = new Field(0);
+            $payment->oxpayments__oxfromamount = new Field(0);
+            $payment->oxpayments__oxtoamount = new Field(10000);
+
+            foreach ($paymentMethod['translations'] as $languageAbbreviation => $translation) {
+                $languageId = array_search($languageAbbreviation, $languages);
+                if ($languageId !== false) {
+                    $payment->setLanguage($languageId);
+                    $payment->oxpayments__oxdesc = new Field($translation['name']);
+                    $payment->oxpayments__oxlongdesc = new Field($translation['description']);
+                    $payment->save();
+                }
+            }
+
+            $payment->save();
+            self::copyPaymentAssignments(MonduPayment::MONDU_INVOICE, $paymentMethod['payment_id']);
+        }
+    }
+
+    /**
+     * A method added by a module update gets the shipping methods, countries and user groups of the invoice
+     * method, so that it shows in the checkout without extra setup.
+     */
+    protected static function copyPaymentAssignments(string $fromPaymentId, string $toPaymentId): void
+    {
+        if ($fromPaymentId === $toPaymentId) {
+            return;
+        }
+
+        $db = DatabaseProvider::getDb();
+        $db->execute(
+            "INSERT IGNORE INTO `oxobject2payment` (`OXID`, `OXPAYMENTID`, `OXOBJECTID`, `OXTYPE`)
+             SELECT MD5(CONCAT(?, `OXOBJECTID`, `OXTYPE`)), ?, `OXOBJECTID`, `OXTYPE`
+             FROM `oxobject2payment` WHERE `OXPAYMENTID` = ? AND `OXTYPE` <> 'rdfapayment'",
+            [$toPaymentId, $toPaymentId, $fromPaymentId]
+        );
+        $db->execute(
+            "INSERT IGNORE INTO `oxobject2group` (`OXID`, `OXSHOPID`, `OXOBJECTID`, `OXGROUPSID`)
+             SELECT MD5(CONCAT(?, `OXGROUPSID`)), `OXSHOPID`, ?, `OXGROUPSID`
+             FROM `oxobject2group` WHERE `OXOBJECTID` = ?",
+            [$toPaymentId, $toPaymentId, $fromPaymentId]
+        );
+    }
+
+    /**
+     * Replaces the payment names of earlier module versions with the current names and removes their data privacy
+     * notice from the description. Names the merchant changed and the merchant's own description text stay.
+     */
+    protected static function updatePaymentTexts()
+    {
+        $languages = Registry::getLang()->getLanguageIds();
+
+        foreach (MonduPayment::MONDU_PAYMENT_METHODS as $paymentMethod) {
+            foreach ($paymentMethod['translations'] as $languageAbbreviation => $translation) {
+                $languageId = array_search($languageAbbreviation, $languages);
+                if ($languageId === false) {
+                    continue;
                 }
 
-                $payment->save();
+                $payment = oxNew(Payment::class);
+                $payment->setLanguage($languageId);
+                if (!$payment->load($paymentMethod['payment_id'])) {
+                    continue;
+                }
+
+                $changed = false;
+                if (in_array(trim((string) $payment->oxpayments__oxdesc->rawValue), MonduPayment::PREVIOUS_DEFAULTS['names'], true)) {
+                    $payment->oxpayments__oxdesc = new Field($translation['name']);
+                    $changed = true;
+                }
+
+                $longDescription = (string) $payment->oxpayments__oxlongdesc->rawValue;
+                $withoutNotice = MonduPayment::removePreviousNotice($longDescription);
+                if ($withoutNotice !== $longDescription) {
+                    $payment->oxpayments__oxlongdesc = new Field($withoutNotice !== '' ? $withoutNotice : $translation['description']);
+                    $changed = true;
+                }
+
+                if ($changed) {
+                    $payment->save();
+                }
             }
         }
     }
@@ -120,8 +190,10 @@ class Events
     {
         self::createMonduOrdersTable();
         self::createMonduInvoicesTable();
+        PendingCheckout::createTable();
 
         self::addPaymentMethods();
+        self::updatePaymentTexts();
         self::enablePaymentMethods();
         self::enableMonduRDFA();
     }

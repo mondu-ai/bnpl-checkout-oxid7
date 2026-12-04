@@ -11,4 +11,9 @@ interface ModuleSettingsServiceInterface
     public function isLoggingEnabled(): bool;
 
     public function getApiToken(): string;
+
+    /**
+     * Raw value of a net term setting, e.g. "30,60".
+     */
+    public function getNetTerms(string $settingName): string;
 }

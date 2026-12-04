@@ -160,8 +160,11 @@ async function expectInvoiceAccepted(page: Page, request: APIRequestContext, uui
   await shipOrderInAdmin(page, admin, order.id);
   await expect(page.locator('.errorbox')).toHaveCount(0);
 
+  // the sandbox can list a new invoice a few seconds later
+  await expect
+    .poll(async () => (await getMonduInvoices(request, uuid)).length, { message: 'Mondu invoices', timeout: 30_000 })
+    .toBe(1);
   const invoices = await getMonduInvoices(request, uuid);
-  expect(invoices, 'Mondu invoices').toHaveLength(1);
   expect(invoices[0].gross_amount_cents).toBe(order.total);
   expect(sql(`select count(*) from oemondu_invoices where invoice_id = (select oxordernr from oxorder where oxid = ${quote(order.id)})`)).toBe('1');
   expect((await getMonduOrder(request, uuid)).state).toBe('shipped');

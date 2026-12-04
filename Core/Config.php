@@ -4,7 +4,6 @@ namespace OxidEsales\MonduPayment\Core;
 
 use OxidEsales\Eshop\Core\Registry;
 use OxidEsales\EshopCommunity\Core\Di\ContainerFacade;
-use OxidEsales\GdprOptinModule\Service\ModuleSettingsInterface;
 use OxidEsales\MonduPayment\Settings\Service\ModuleSettingsServiceInterface;
 
 class Config
@@ -16,16 +15,11 @@ class Config
 
     public const MODULE_ID = 'oemondu';
 
-    private $moduleSettings;
-
-    public function __construct()
-    {
-        $this->moduleSettings = $this->getService(ModuleSettingsServiceInterface::class);
-    }
+    private ?ModuleSettingsServiceInterface $moduleSettings = null;
 
     public function isSandbox()
     {
-        return $this->moduleSettings->isSandbox();
+        return $this->getModuleSettings()->isSandbox();
     }
 
     public function getBaseApiUrl()
@@ -40,7 +34,7 @@ class Config
 
     public function getApiToken($shopId = null)
     {
-        return $this->moduleSettings->getApiToken();
+        return $this->getModuleSettings()->getApiToken();
     }
 
     public function getModuleName()
@@ -107,7 +101,7 @@ class Config
 
     public function isLoggingEnabled($shopId = null)
     {
-        return $this->moduleSettings->isLoggingEnabled();
+        return $this->getModuleSettings()->isLoggingEnabled();
     }
 
     protected function getModuleData()
@@ -119,6 +113,15 @@ class Config
         }
 
         return null;
+    }
+
+    /**
+     * The settings service is looked up on first use, so that creating a Config does not fail while the
+     * module is being deactivated and its services are gone from the container.
+     */
+    protected function getModuleSettings(): ModuleSettingsServiceInterface
+    {
+        return $this->moduleSettings ??= $this->getService(ModuleSettingsServiceInterface::class);
     }
 
     protected function getService(string $id): object

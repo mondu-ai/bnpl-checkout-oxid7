@@ -8,3 +8,24 @@
     {% endif %}
     {{ parent() }}
 {% endblock %}
+
+{% block admin_module_config_var_type_str %}
+    {% set monduNetTermOptions = oModule.getInfo('id') == 'oemondu' ? oView.getMonduNetTermOptions(module_var) : null %}
+    {% if monduNetTermOptions is not null %}
+        {# net terms of the Mondu account for the payment method, saved as a comma separated list #}
+        {% set monduSelectedNetTerms = oView.getMonduSelectedNetTerms(module_var) %}
+        <input type="hidden" name="confstrs[{{ module_var }}]" value="{{ monduSelectedNetTerms|join(',') }}" data-mondu-net-terms="{{ module_var }}">
+        {% if monduNetTermOptions %}
+            <select multiple class="select" size="{{ max(2, min(monduNetTermOptions|length, 6)) }}" style="width: 250px;" data-mondu-net-terms-for="{{ module_var }}" {{ readonly }}
+                    onchange="var v=[];for(var i=0;i<this.options.length;i++){if(this.options[i].selected){v.push(this.options[i].value);}}document.querySelector('input[data-mondu-net-terms=&quot;'+this.getAttribute('data-mondu-net-terms-for')+'&quot;]').value=v.join(',');">
+                {% for monduNetTerm in monduNetTermOptions %}
+                    <option value="{{ monduNetTerm }}" {% if monduNetTerm in monduSelectedNetTerms %}selected{% endif %}>{{ translate({ ident: 'MONDU_NET_TERM_DAYS' })|format(monduNetTerm) }}</option>
+                {% endfor %}
+            </select>
+        {% else %}
+            <span>{{ translate({ ident: 'MONDU_NET_TERMS_NONE_AVAILABLE' }) }}</span>
+        {% endif %}
+    {% else %}
+        {{ parent() }}
+    {% endif %}
+{% endblock %}

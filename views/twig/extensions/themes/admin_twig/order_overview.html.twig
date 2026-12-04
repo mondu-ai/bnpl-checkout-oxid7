@@ -8,3 +8,20 @@
     {% endif %}
     {{ parent() }}
 {% endblock %}
+
+{% block admin_order_overview_checkout %}
+    {{ parent() }}
+    {% if oemonduAuthorizedNetTerm %}
+        <tr>
+            <td class="edittext">{{ translate({ ident: "ORDER_OVERVIEW_AUTHORIZED_NET_TERM" }) }}: </td>
+            <td class="edittext"><b>{{ translate({ ident: "MONDU_NET_TERM_DAYS" })|format(oemonduAuthorizedNetTerm) }}</b></td>
+        </tr>
+    {% endif %}
+{% endblock %}
+
+{% block admin_order_overview_send_form %}
+    {{ parent() }}
+    {% if oView.isMonduPayment() %}
+        {% include '@oemondu/admin_twig/mondu_shipping_confirm.html.twig' with { shipFormId: 'sendorder', resetFormId: 'resetorder' } %}
+    {% endif %}
+{% endblock %}

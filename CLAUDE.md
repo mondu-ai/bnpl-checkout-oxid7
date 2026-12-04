@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 OXID eShop 7.x payment module integrating Mondu BNPL (Buy Now, Pay Later). Module ID: `oemondu`. PSR-4 namespace: `OxidEsales\MonduPayment\`. Composer type: `oxideshop-module`.
 
-Three payment methods: Invoice (`oxmondu_invoice`), SEPA Direct Debit (`oxmondu_direct_debit`), Installment (`oxmondu_installment`).
+Five payment methods, defined in `Model/MonduPayment::MONDU_PAYMENT_METHODS` (names, logos, Mondu identifier): Invoice (`oxmondu_invoice`), SEPA Direct Debit (`oxmondu_direct_debit`), Installment (`oxmondu_installment`), Installment by invoice (`oxmondu_installment_by_invoice`), Pay Now (`oxmondu_pay_now`). `Core/Events::onActivate` adds missing methods (copying the assignments of the invoice method) and replaces the names and data privacy notice of earlier versions (`PREVIOUS_DEFAULTS`).
 
 ## Installation (in OXID shop context)
 
@@ -40,13 +40,19 @@ The module uses OXID's `metadata.php` class extension chain (`extend` array). Ex
 
 **Controllers** — two types:
 - **Extended controllers** (`Controller/PaymentController.php`, `Controller/OrderController.php`, `Controller/Admin/*`) extend OXID's controllers via `*_parent` classes. They intercept OXID flows (payment list filtering, order execution, admin shipping/cancellation).
-- **Standalone controllers** registered in `metadata.php` → `controllers` array: `MonduCheckoutController` (`cl=oemonducheckout`), `MonduWebhooksController` (`cl=oemonduwebhooks`), `CancelController`, `DeclinedController`.
+- **Standalone controllers** registered in `metadata.php` → `controllers` array: `MonduCheckoutController` (`cl=oemonducheckout`), `MonduWebhooksController` (`cl=oemonduwebhooks`), `CancelController`, `DeclinedController` (sets a session flag, the payment page shows a short `MONDU_ORDER_DECLINED` notice above the Mondu methods via `ViewConfig::getMonduDeclinedNotice`).
 
 **Core/Http/MonduClient** — single API client for all Mondu REST API v1 calls. Sends `Api-Token`, `x-plugin-name`, `x-plugin-version` headers. All API errors are caught as `InvalidRequestException` and logged via `logEvent`.
 
 **Core/Mappers** — transform OXID basket/order data into Mondu API payloads: `MonduOrderMapper`, `MonduInvoiceMapper`, `MonduAdjustmentMapper`.
 
-**Core/PaymentHandler** — strategy pattern per payment method (`MonduInvoiceHandler`, `MonduDirectDebitHandler`, `MonduInstallmentHandler`), dispatched by `PaymentGateway::createPaymentHandler()`. Each handler stores the Mondu order after successful payment execution.
+**Core/PaymentHandler** — one handler per payment method (all extend `MonduInvoiceHandler`), dispatched by `PaymentGateway::createPaymentHandler()`. Each handler stores the Mondu order after successful payment execution.
+
+**Core/NetTerms** — net terms per payment method from the settings `oemonduNetTerms{Invoice,DirectDebit,PayNow}` (comma separated days, edited as a multi-select of the account terms for the method in `admin_twig/module_config.html.twig`, options from `Controller/Admin/ModuleConfiguration::getMonduNetTermOptions`), narrowed to the account terms for the method and the buyer's country (`GET /payment_terms?source=widget&payment_method=…`, cached in the session; no account term for the country = no term sent, Mondu would refuse it). The payment form field is `dynvalue[mondu_net_term_<paymentId>]`; `MonduOrderMapper` sends `net_term`. The admin order overview shows `oemondu_orders.authorized_net_term`.
+
+**Core/MonduOrderPlacement** — places the OXID order (`finalizeOrder`), syncs the Mondu amount, cancels a Mondu order OXID did not place, confirms in Mondu. A confirm answered with `pending` sets `oxtransstatus = PENDING`; Pay Now stays in the new orders (the transfer is on its way), other methods go to the problems folder. Pay Now orders can't be changed in the admin (`MonduHelper::isPayNowOrder`). Used by `OrderController::execute()` (buyer returns) and `Core/CheckoutRecovery` (webhook).
+
+**Core/PendingCheckout / Core/CheckoutRecovery** — `MonduCheckoutController::createOrder()` stores the serialized basket and checkout session variables (incl. `sess_challenge`, the future OXID order id) in `oemondu_pending_checkouts`. When the buyer never comes back, the `order/authorized|pending|confirmed` webhook restores them and places the order with the stored basket totals (calculated again only when they don't match the Mondu order: OXID's shipping rule choice is not stable between requests). A MySQL `GET_LOCK` per Mondu order uuid serializes the webhook and the returning buyer (the webhook gives up when it can't get the lock, Mondu retries); a buyer coming back after the webhook goes to the thank-you page. `PendingCheckout::renewUsedChallenge` starts a new `sess_challenge` when the session's one belongs to an order placed for a Mondu order (other modules, e.g. PayPal, keep their temporary order under it). The webhook controller loads no storefront components, so the buyer's basket reservation is read after the restore. Recovery only runs in the shop the checkout was stored for. The table is created lazily when a shop was updated without reactivating the module.
 
 **Core/OrderShippingProcessor** — creates Mondu invoices when orders are shipped from admin; cancels invoices on order reset.
 
@@ -58,10 +64,11 @@ The module uses OXID's `metadata.php` class extension chain (`extend` array). Ex
 
 - `oemondu_orders` — links OXID orders to Mondu order UUIDs and states. FK → `oxorder`.
 - `oemondu_invoices` — links invoices to Mondu invoice UUIDs. FK → `oemondu_orders`.
+- `oemondu_pending_checkouts` — basket and session of Mondu orders not placed in OXID yet, removed when placed, canceled or after 7 days.
 
 ### Configuration
 
-Module settings defined in `metadata.php` → `settings`: `oemonduApiKey`, `oemonduSandboxMode`, `oemonduErrorLogging`, `oemonduWebhookSecret`, `oemonduIsMerchantIdentified`.
+Module settings defined in `metadata.php` → `settings`: `oemonduApiKey`, `oemonduSandboxMode`, `oemonduErrorLogging`, `oemonduNetTermsInvoice`, `oemonduNetTermsDirectDebit`, `oemonduNetTermsPayNow`, `oemonduWebhookSecret`, `oemonduIsMerchantIdentified`. `Core/Config` and `Core/ViewConfig` resolve the settings service lazily: the view config is built while the module is being deactivated, when its services are gone.
 
 Accessed via `Settings/Service/ModuleSettingsService` (DI-registered in `Settings/services.yaml`) and `Core/Config`.
 
@@ -84,7 +91,7 @@ Most classes are instantiated via `oxNew()` (OXID's factory), not DI.
 
 ### Frontend
 
-Twig templates in `views/twig/extensions/themes/`. JS in `assets/js/`, mirrored by hand in `out/src/js/` (no build step, edit both): `mondu_checkout.js` intercepts the order confirm submit for Mondu payments and redirects to the hosted checkout, `http_request.js` for AJAX. Translations: DE, EN, NL in `translations/` (storefront) and `views/admin_twig/` (admin).
+Twig templates in `views/twig/extensions/themes/` (admin: `admin_twig/`, Smarty `.tpl` files are not loaded by OXID 7), shared module templates in `views/twig/admin_twig/` (`@oemondu/...`). Payment method logos per language in `assets/images/<de|en|nl>/`. JS in `assets/js/`, mirrored by hand in `out/src/js/` (no build step, edit both): `mondu_checkout.js` intercepts the order confirm submit for Mondu payments and redirects to the hosted checkout, `http_request.js` for AJAX. Translations: DE, EN, NL in `translations/` (storefront) and `views/admin_twig/` (admin).
 
 ### API Environments
 

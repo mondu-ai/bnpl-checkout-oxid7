@@ -8,6 +8,7 @@ use OxidEsales\EshopCommunity\Internal\Framework\Module\Setting\Event\SettingCha
 use OxidEsales\EshopCommunity\Internal\Framework\Module\Configuration\Bridge\ModuleConfigurationDaoBridgeInterface;
 use OxidEsales\MonduPayment\Core\Config;
 use OxidEsales\MonduPayment\Core\Http\MonduClient;
+use OxidEsales\MonduPayment\Core\NetTerms;
 use OxidEsales\MonduPayment\Core\Utils\MonduHelper;
 use OxidEsales\MonduPayment\Model\Webhook;
 
@@ -18,6 +19,8 @@ class ModuleConfiguration extends ModuleConfiguration_parent
     private MonduClient $_client;
 
     private ?string $_monduWebhookNotice = null;
+
+    private array $_monduNetTermOptions = [];
 
     public function saveConfVars()
     {
@@ -177,5 +180,42 @@ class ModuleConfiguration extends ModuleConfiguration_parent
     public function getMonduWebhookNotice(): ?string
     {
         return $this->_monduWebhookNotice;
+    }
+
+    /**
+     * Terms the net term setting can be chosen from: the terms of the Mondu account for the payment method plus
+     * the ones saved already. Null for other settings and when Mondu does not answer, the setting is then a text
+     * field.
+     *
+     * @return int[]|null
+     */
+    public function getMonduNetTermOptions(string $settingName): ?array
+    {
+        $monduMethod = array_search($settingName, NetTerms::SETTINGS, true);
+        if ($monduMethod === false) {
+            return null;
+        }
+
+        if (!array_key_exists($monduMethod, $this->_monduNetTermOptions)) {
+            $netTerms = oxNew(NetTerms::class);
+            $options = $netTerms->getAccountTermOptions($monduMethod);
+            if ($options !== null) {
+                $options = array_values(array_unique(array_merge($options, $netTerms->getConfiguredTerms($monduMethod))));
+                sort($options);
+            }
+            $this->_monduNetTermOptions[$monduMethod] = $options;
+        }
+
+        return $this->_monduNetTermOptions[$monduMethod];
+    }
+
+    /**
+     * @return int[] terms saved in the net term setting
+     */
+    public function getMonduSelectedNetTerms(string $settingName): array
+    {
+        $monduMethod = array_search($settingName, NetTerms::SETTINGS, true);
+
+        return $monduMethod === false ? [] : oxNew(NetTerms::class)->getConfiguredTerms($monduMethod);
     }
 }

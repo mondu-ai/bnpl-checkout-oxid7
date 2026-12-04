@@ -1,0 +1,8 @@
+{% extends 'order_main.html.twig' %}
+
+{% block admin_order_main_form_shipping %}
+    {{ parent() }}
+    {% if oView.isMonduPayment() %}
+        {% include '@oemondu/admin_twig/mondu_shipping_confirm.html.twig' with { shipButtonId: 'shippNowButton', resetButtonId: 'resetShippingDateButton', lockPaymentSelect: true } %}
+    {% endif %}
+{% endblock %}

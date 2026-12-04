@@ -3,6 +3,7 @@
 namespace OxidEsales\MonduPayment\Controller;
 
 use OxidEsales\MonduPayment\Core\Http\MonduClient;
+use OxidEsales\MonduPayment\Core\PendingCheckout;
 use OxidEsales\MonduPayment\Core\Mappers\MonduOrderMapper;
 use OxidEsales\Eshop\Core\Registry;
 use OxidEsales\MonduPayment\Model\MonduPayment;
@@ -28,6 +29,13 @@ class MonduCheckoutController extends \OxidEsales\Eshop\Application\Controller\F
 
     public function createOrder()
     {
+        $session = Registry::getSession();
+        PendingCheckout::renewUsedChallenge();
+        // the id of the OXID order; the webhook that places the order when the buyer does not come back uses it too
+        if (!$session->getVariable('sess_challenge')) {
+            $session->setVariable('sess_challenge', Registry::getUtilsObject()->generateUID());
+        }
+
         $this->_orderMapper->setBasket($this->getBasket());
         $this->_orderMapper->setDeliveryAddress($this->getDelAddress());
 
@@ -41,8 +49,8 @@ class MonduCheckoutController extends \OxidEsales\Eshop\Application\Controller\F
         $this->_logger->debug('MonduCheckoutController [createOrder $response]: ' . print_r($response, true));
 
         if ($token !== 'error') {
-            $session = Registry::getSession();
             $session->setVariable('mondu_order_uuid', $token);
+            oxNew(PendingCheckout::class)->save($token, $this->getBasket(), $this->_orderMapper->getDeliveryAddressMd5());
             // checked when the buyer comes back from the hosted checkout, see OrderController::hasMonduAmountChanged()
             $session->setVariable(self::SESSION_ORDER_AMOUNT, [
                 'uuid' => $token,
